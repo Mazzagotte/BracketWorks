@@ -104,7 +104,49 @@ describe('useDashboardWorkflowModel', () => {
     )
 
     expect(result.current.contextPrimaryAction.key).toBe('calculate-payouts')
-    expect(result.current.payoutStatusLabel).toBe('Ready for Payouts')
+    expect(result.current.payoutStatusLabel).toBe('Ready to calculate')
+    expect(result.current.workflowSteps.find(step => step.key === 'payouts')?.done).toBe(false)
+  })
+
+  it('sends Calculate payouts to the Scores page, where payouts are calculated and saved', () => {
+    const args = buildArgs({
+      workflowStatus: {
+        status_squad_id: 10,
+        has_generated_brackets: true,
+        has_payout_summary: false,
+        payouts_finalized: false,
+        scores_locked: false,
+      },
+      loadedEntries: 8,
+      scoreProgress: { completed: 8, entered: 8, total: 8, percent: 100, loading: false },
+    })
+    const { result } = renderHook(() => useDashboardWorkflowModel(args))
+    result.current.contextPrimaryAction.onClick()
+    expect(args.onGoScores).toHaveBeenCalledTimes(1)
+    expect(args.onGoPayouts).not.toHaveBeenCalled()
+  })
+
+  it('shows payouts as needing final review once calculated, and done only when finalized', () => {
+    const scoreProgress = { completed: 8, entered: 8, total: 8, percent: 100, loading: false }
+    const workflowStatus = {
+      status_squad_id: 10,
+      has_generated_brackets: true,
+      has_payout_summary: true,
+      payouts_finalized: false,
+      scores_locked: true,
+    }
+    const calculated = renderHook(() =>
+      useDashboardWorkflowModel(buildArgs({ workflowStatus, loadedEntries: 8, scoreProgress })),
+    )
+    expect(calculated.result.current.payoutStatusLabel).toBe('Needs final review')
+    expect(calculated.result.current.contextPrimaryAction.key).toBe('finalize-payouts')
+    expect(calculated.result.current.workflowSteps.find(step => step.key === 'payouts')?.done).toBe(false)
+
+    const finalized = renderHook(() =>
+      useDashboardWorkflowModel(buildArgs({ workflowStatus: { ...workflowStatus, payouts_finalized: true }, loadedEntries: 8, scoreProgress })),
+    )
+    expect(finalized.result.current.payoutStatusLabel).toBe('Finalized')
+    expect(finalized.result.current.workflowSteps.find(step => step.key === 'payouts')?.done).toBe(true)
   })
 
   it('surfaces setup blockers and keeps workflow in warning state', () => {

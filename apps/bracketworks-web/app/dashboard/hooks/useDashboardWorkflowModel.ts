@@ -168,8 +168,9 @@ export function useDashboardWorkflowModel<TProgramSummary extends ProgramSummary
         return {
           key: 'calculate-payouts',
           label: 'Calculate payouts',
-          message: 'All scores are complete. Calculate and review tournament payouts.',
-          onClick: onGoPayouts,
+          // Calculate payouts lives on the Scores page: it locks scores and saves payouts.
+          message: 'All scores are complete. Calculate payouts on the Scores page to lock scores and save payouts.',
+          onClick: onGoScores,
           disabled: isReadOnly,
           showScoreProgress: false,
         };
@@ -345,12 +346,14 @@ export function useDashboardWorkflowModel<TProgramSummary extends ProgramSummary
     return 'None';
   }, [scoreProgress.entered, scoreProgress.loading, scoresLocked]);
 
+  // Payouts step: Pending -> Ready to calculate -> Needs final review -> Finalized (done).
   const payoutWorkflowStatusLabel = useMemo(() => {
     if (payoutsFinalized) return 'Finalized';
+    if (hasPayoutSummary) return 'Needs final review';
     if (!hasGeneratedBrackets) return 'Pending';
-    if (scoreProgress.percent >= 100) return 'Ready for Payouts';
+    if (scoreProgress.percent >= 100) return 'Ready to calculate';
     return 'Pending';
-  }, [payoutsFinalized, hasGeneratedBrackets, scoreProgress.percent]);
+  }, [payoutsFinalized, hasPayoutSummary, hasGeneratedBrackets, scoreProgress.percent]);
 
   const payoutStatusLabel = payoutWorkflowStatusLabel;
   const totalScoresTarget = Math.max(scoreProgress.total, loadedEntries);
