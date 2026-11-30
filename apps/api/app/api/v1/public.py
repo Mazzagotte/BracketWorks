@@ -1701,4 +1701,10 @@ def get_public_side_pots(
     if response is not None:
         _set_public_cache_headers(response, max_age=5, stale_while_revalidate=10)
 
-    return calculate_side_pot_accounting(db, tournament_id, squad_id)
+    accounting = calculate_side_pot_accounting(db, tournament_id, squad_id)
+    # House money is for the organizer only; the public sees pots and winners.
+    accounting.pop("house_take", None)
+    for summary in accounting.get("summaries", []):
+        summary.pop("house_take", None)
+        summary.pop("collected", None)
+    return accounting

@@ -12,6 +12,8 @@ export type SidePotSummary = {
   winners: Array<{
     playerId: string
     playerName: string
+    /** This bowler's share; a tied pot is split evenly. */
+    amount?: number
   }>
   winnerId: string | null
   winnerName: string | null
@@ -47,6 +49,7 @@ export function useSidePotAccounting(
       winners: (summary.winners ?? []).map((winner) => ({
         playerId: String(winner.player_id),
         playerName: winner.player_name,
+        amount: winner.amount,
       })),
       winnerId: summary.winner_id != null ? String(summary.winner_id) : null,
       winnerName: summary.winner_name,

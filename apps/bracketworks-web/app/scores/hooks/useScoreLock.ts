@@ -4,7 +4,7 @@ import { useState, useEffect, useCallback } from 'react'
 import { useRouter } from 'next/navigation'
 import { Tournament, Squad } from '../../lib/types'
 import { storage } from '../../lib/storage'
-import { getPayoutUnlockKey, getScoresLockKey } from '../../lib/storageKeys'
+import { getScoresLockKey } from '../../lib/storageKeys'
 import { apiClient } from '../../lib/api'
 import { handleApiError } from '../../lib/errors'
 
@@ -54,20 +54,24 @@ export function useScoreLock(
     const squadId = selectedSquad?.id ?? null
 
     if (tournamentId) {
+      // Locking scores calculates and saves payouts on the server in the same step.
       try {
-        await apiClient.post(`/api/v1/scores/${tournamentId}/lock`, { reason: 'Scores confirmed for payout calculation' })
+        const result = await apiClient.post<{ payouts_saved?: number }>(
+          `/api/v1/scores/${tournamentId}/lock`,
+          { reason: 'Scores confirmed for payout calculation' },
+        )
+        if (result?.payouts_saved === 0) {
+          addToast({ message: 'Scores locked, but no brackets were found, so no payouts were calculated.', type: 'warning', duration: 5000 })
+        }
       } catch (error) {
         addToast({ message: handleApiError(error).message, type: 'error', duration: 5000 })
         return
       }
-      const unlockKey = getPayoutUnlockKey(tournamentId, squadId)
       const lockKey = getScoresLockKey(tournamentId, squadId)
-      if (unlockKey) storage.setItem(unlockKey, '1')
       if (lockKey) storage.setItem(lockKey, '1')
       setIsScoresLocked(true)
     }
 
-    sessionStorage.setItem('payouts_unlocked', '1')
     router.push('/payouts')
   }, [addToast, router, selectedSquad, tournament])
 
@@ -89,15 +93,12 @@ export function useScoreLock(
     }
 
     const lockKey = getScoresLockKey(tournamentId, squadId)
-    const payoutKey = getPayoutUnlockKey(tournamentId, squadId)
     if (lockKey) storage.removeItem(lockKey)
-    if (payoutKey) storage.removeItem(payoutKey)
-    sessionStorage.removeItem('payouts_unlocked')
     setIsScoresLocked(false)
     setScoresHaveBeenUnlocked(true)
 
     addToast({
-      message: 'Scores unlocked. Payout access revoked until Calculate Payouts is clicked again.',
+      message: 'Scores unlocked. Saved payouts were cleared until Calculate payouts is run again.',
       type: 'success',
       duration: 4000,
     })

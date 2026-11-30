@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from typing import Any
 import logging
-from decimal import Decimal, ROUND_HALF_UP
+from decimal import Decimal, ROUND_DOWN, ROUND_HALF_UP
 
 from ..core.money import CENT, money_decimal, money_float
 
@@ -263,9 +263,14 @@ def calculate_tournament_payouts(
     brackets_data: dict[str, Any],
     entry_fees: dict[str, float] | None = None,
     house_percentage: float = 0.0,
+    prize_structure: dict[str, Decimal] | None = None,
 ) -> dict[str, Any]:
     """
     Calculate payouts for all brackets in a tournament.
+
+    prize_structure (from prize_structure_from_settings) switches every
+    bracket to the organizer's fixed 1st/2nd amounts with the house keeping
+    the remainder; house_percentage is ignored in that mode.
     All monetary accumulation uses Decimal internally; values are converted
     to float for JSON serialisation only at the very end.
     """
@@ -286,6 +291,7 @@ def calculate_tournament_payouts(
     handicap_brackets_out = []
     winners_by_bracket = []
     program_summaries = []
+    bracket_groups_out = []
 
     try:
         for group in sorted(
@@ -296,6 +302,8 @@ def calculate_tournament_payouts(
             group_name = str(group.get("name") or group_key.replace("_", " ").title())
             group_brackets = group.get("brackets", []) or []
             group_pool = Decimal("0")
+            group_collected = Decimal("0")
+            group_house = Decimal("0")
             group_brackets_out = []
 
             for i, bracket in enumerate(group_brackets):
@@ -305,14 +313,20 @@ def calculate_tournament_payouts(
                     f"{group_name} Bracket {i+1}",
                     entry_fees,
                     house_percentage,
+                    prize_structure,
                 )
                 group_brackets_out.append(bp)
                 group_pool += bp.pop("_prize_pool_d")
-                total_collected += bp.pop("_collected_d")
-                house_take += bp.pop("_house_d")
+                group_collected += bp.pop("_collected_d")
+                group_house += bp.pop("_house_d")
                 winners_by_bracket.extend(bp["winners"])
 
             total_pool += group_pool
+            total_collected += group_collected
+            house_take += group_house
+            bracket_groups_out.append(
+                {"key": group_key, "name": group_name, "brackets": group_brackets_out}
+            )
 
             if group_key == "scratch":
                 scratch_brackets_out = group_brackets_out
@@ -333,6 +347,8 @@ def calculate_tournament_payouts(
                         for bracket in group_brackets_out
                     ),
                     "total_prize_pool": money_float(group_pool),
+                    "total_collected": money_float(group_collected),
+                    "house_take": money_float(group_house),
                 }
             )
 
@@ -344,7 +360,9 @@ def calculate_tournament_payouts(
             "total_handicap_pool": money_float(handicap_pool),
             "total_collected": money_float(total_collected),
             "house_take": money_float(house_take),
-            "house_percentage": house_percentage,
+            "house_percentage": 0.0 if prize_structure is not None else house_percentage,
+            "uses_fixed_amounts": prize_structure is not None,
+            "bracket_groups": bracket_groups_out,
             "program_summaries": program_summaries,
             "winners_by_bracket": winners_by_bracket,
         }
@@ -355,10 +373,124 @@ def calculate_tournament_payouts(
             "error": str(e),
             "scratch_brackets": [],
             "handicap_brackets": [],
+            "bracket_groups": [],
             "total_prize_pool": 0.0,
             "program_summaries": [],
             "winners_by_bracket": [],
         }
+
+
+def prize_structure_from_settings(settings: Any) -> dict[str, Decimal] | None:
+    """
+    Read the organizer's fixed per-bracket prize amounts from bracket settings.
+
+    Bracket Settings stores dollar amounts for one full bracket:
+    1st + 2nd + house = bracket_size x entry fee. Returns None when the
+    1st/2nd amounts are not configured, so callers fall back to the legacy
+    percentage presets.
+    """
+    if settings is None:
+        return None
+    first = getattr(settings, "first_place_amount", None)
+    second = getattr(settings, "second_place_amount", None)
+    if first is None or second is None:
+        return None
+    house = getattr(settings, "house_fee_amount", None) or 0
+    return {
+        "first": money_decimal(first),
+        "second": money_decimal(second),
+        "house": money_decimal(house),
+    }
+
+
+def _calculate_fixed_bracket_payout(
+    bracket: dict[str, Any],
+    bracket_name: str,
+    entry_fees: dict[str, float],
+    prize_structure: dict[str, Decimal],
+) -> dict[str, Any]:
+    """
+    Pay 1st and 2nd the organizer's fixed amounts; the house keeps the rest.
+
+    The house absorbs any shortfall from an unfilled bracket (BYE slots):
+    house = money collected for this bracket - 1st - 2nd. That can go
+    negative on a very short bracket, which means the house covers the gap.
+
+    The configured amounts describe one full bracket at the default entry
+    fee. A bracket that is a different size, or a program with a different
+    entry fee, scales the 1st/2nd amounts by the ratio of its full value.
+    """
+    bracket_size = bracket.get("size", 8)
+    bracket_type = bracket.get("bracket_type", "Unknown").lower()
+    actual_entries = count_bracket_entries(bracket)
+    has_bye_slot = bracket_has_bye_slot(bracket)
+
+    fee_per_entry = Decimal(
+        str(entry_fees.get(bracket_type, entry_fees.get("scratch", 25.00)))
+    )
+    total_collected = money_decimal(Decimal(str(actual_entries)) * fee_per_entry)
+
+    configured_full = prize_structure["first"] + prize_structure["second"] + prize_structure["house"]
+    bracket_full = Decimal(str(bracket_size)) * fee_per_entry
+    scale = (bracket_full / configured_full) if configured_full > 0 else Decimal("1")
+    first_amount = (prize_structure["first"] * scale).quantize(CENT, rounding=ROUND_HALF_UP)
+    second_amount = (prize_structure["second"] * scale).quantize(CENT, rounding=ROUND_HALF_UP)
+    prize_pool = first_amount + second_amount
+    house_take = total_collected - prize_pool
+
+    def _pct(amount: Decimal) -> float:
+        if prize_pool <= 0:
+            return 0.0
+        return float((amount / prize_pool * Decimal("100")).quantize(CENT, rounding=ROUND_HALF_UP))
+
+    winners_info = extract_bracket_winners(bracket)
+    winners = winners_info.get("winners", [])
+    split_pot_winners = [w for w in winners if w.get("place") == 1 and w.get("split_pot")]
+    is_split_pot = len(split_pot_winners) == 2
+    # A finals tie splits 1st + 2nd evenly; an odd cent goes to the first listed bowler.
+    split_low = (prize_pool / Decimal("2")).quantize(CENT, rounding=ROUND_DOWN)
+    split_amounts = [prize_pool - split_low, split_low]
+
+    calculated_winners = []
+    for winner in winners:
+        if is_split_pot and winner.get("split_pot"):
+            payout_amount = split_amounts.pop(0)
+        elif winner.get("place") == 1:
+            payout_amount = first_amount
+        elif winner.get("place") == 2:
+            payout_amount = second_amount
+        else:
+            continue  # Bracket Settings only pays 1st and 2nd
+        calculated_winners.append(
+            {
+                **winner,
+                "bracket_name": bracket_name,
+                "payout_percentage": _pct(payout_amount),
+                "payout_amount": money_float(payout_amount),
+                "prize_pool_total": money_float(prize_pool),
+                "entry_fee": money_float(fee_per_entry),
+            }
+        )
+
+    return {
+        "bracket_name": bracket_name,
+        "bracket_type": bracket_type,
+        "bracket_size": bracket_size,
+        "actual_entries": actual_entries,
+        "prize_pool": money_float(prize_pool),
+        "total_collected": money_float(total_collected),
+        "house_take": money_float(house_take),
+        "house_percentage": 0.0,
+        "has_bye_slot": has_bye_slot,
+        "first_place_amount": money_float(first_amount),
+        "second_place_amount": money_float(second_amount),
+        "winners": calculated_winners,
+        "payout_percentages": {"1st": _pct(first_amount), "2nd": _pct(second_amount)},
+        "status": winners_info.get("status", "unknown"),
+        "_prize_pool_d": prize_pool,
+        "_collected_d": total_collected,
+        "_house_d": house_take,
+    }
 
 
 def _calculate_single_bracket_payout(
@@ -366,12 +498,20 @@ def _calculate_single_bracket_payout(
     bracket_name: str,
     entry_fees: dict[str, float],
     house_percentage: float = 0.0,
+    prize_structure: dict[str, Decimal] | None = None,
 ) -> dict[str, Any]:
     """
     Calculate payout for one bracket.
     Returns internal Decimal fields prefixed '_' for the caller to accumulate;
     caller pops them so they are never serialised.
+
+    With a prize_structure (the organizer's Bracket Settings amounts) the
+    fixed-amount rules apply. Without one, the legacy percentage presets
+    and house_percentage are used.
     """
+    if prize_structure is not None:
+        return _calculate_fixed_bracket_payout(bracket, bracket_name, entry_fees, prize_structure)
+
     bracket_size = bracket.get("size", 8)
     bracket_type = bracket.get("bracket_type", "Unknown").lower()
     actual_entries = count_bracket_entries(bracket)

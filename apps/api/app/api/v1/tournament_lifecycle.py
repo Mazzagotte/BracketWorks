@@ -97,7 +97,11 @@ def finalize_tournament(payload: LifecycleReason, tournament_id: int, db: Sessio
     if not reconciliation["ready_to_finalize"]:
         raise HTTPException(
             status_code=409,
-            detail={"message": "Tournament is not ready to finalize", "warnings": reconciliation["warnings"]},
+            detail={
+                "message": "Tournament is not ready to finalize: " + "; ".join(reconciliation["blocking_errors"]),
+                "blocking_errors": reconciliation["blocking_errors"],
+                "warnings": reconciliation["warnings"],
+            },
         )
     create_restore_point(
         db, tournament_id=tournament_id, user=user, trigger="payouts.finalize",

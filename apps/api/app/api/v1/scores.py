@@ -14,6 +14,7 @@ from app.core import models
 from app.core.validators import BracketValidation
 from app.core.idempotency import IdempotencyReplay, begin_request, complete_request, fail_request
 from app.services.payouts import reset_payouts_if_needed
+from app.services.payout_records import clear_saved_payouts, save_payouts_for_locked_scores
 from app.services.tournament_access import verify_owned_tournament_access
 from app.services.tournament_audit import record_tournament_event
 from app.services.tournament_lifecycle import has_score_unlock_history, refresh_score_completion
@@ -189,13 +190,23 @@ def get_score_corrections(tournament_id: int, db: Session = Depends(get_db), cur
 def lock_scores(tournament_id: int, payload: ScoreLockRequest, db: Session = Depends(get_db), current_user=Depends(get_current_user)):
     tournament = verify_owned_tournament_access(db, tournament_id, current_user, permission="manage_scores")
     if tournament.scores_locked:
-        return {"tournament_id": tournament_id, "scores_locked": True}
+        # Locked earlier without saved payouts (e.g. before this workflow existed): calculate now.
+        has_saved = db.query(models.TournamentPayoutSummary.id).filter(
+            models.TournamentPayoutSummary.tournament_id == tournament_id
+        ).first() is not None
+        if not has_saved:
+            saved = save_payouts_for_locked_scores(db, tournament_id, current_user)
+            db.commit()
+            return {"tournament_id": tournament_id, "scores_locked": True, "payouts_saved": len(saved)}
+        return {"tournament_id": tournament_id, "scores_locked": True, "payouts_saved": 0}
     tournament.scores_locked = True
     record_tournament_event(db, tournament_id=tournament_id, event_type="scores.locked", user=current_user,
                             summary="Locked tournament scores", reason=(payload.reason or "").strip() or None,
                             after_values={"scores_locked": True}, entity_type="tournament", entity_id=tournament_id)
+    # "Calculate payouts" locks scores; payouts are calculated and saved in the same step.
+    saved = save_payouts_for_locked_scores(db, tournament_id, current_user)
     db.commit()
-    return {"tournament_id": tournament_id, "scores_locked": True}
+    return {"tournament_id": tournament_id, "scores_locked": True, "payouts_saved": len(saved)}
 
 
 @router.post("/{tournament_id}/unlock")
@@ -210,11 +221,8 @@ def unlock_scores(tournament_id: int, payload: ScoreLockRequest, db: Session = D
         return {"tournament_id": tournament_id, "scores_locked": False}
     create_restore_point(db, tournament_id=tournament_id, user=current_user, trigger="scores.unlock", summary="Before scores were unlocked")
     tournament.scores_locked = False
-    payout_squad_ids = [row[0] for row in db.query(models.TournamentPayoutSummary.squad_id).filter(
-        models.TournamentPayoutSummary.tournament_id == tournament_id
-    ).distinct().all()]
-    for squad_id in payout_squad_ids:
-        reset_payouts_if_needed(db, tournament_id, squad_id)
+    # Payouts are only visible after Calculate payouts; unlocking clears them until recalculated.
+    clear_saved_payouts(db, tournament_id)
     record_tournament_event(db, tournament_id=tournament_id, event_type="scores.unlocked", user=current_user,
                             summary="Unlocked tournament scores", reason=reason,
                             before_values={"scores_locked": True}, after_values={"scores_locked": False},

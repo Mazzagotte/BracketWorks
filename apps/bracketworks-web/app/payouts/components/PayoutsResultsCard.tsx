@@ -56,9 +56,9 @@ export default function PayoutsResultsCard({
             const sidePots = sidePotByPlayer[String(winner.player_id)] ?? []
             const detailsId = `payout-details-${winnerKey}`
             const meta = [
-              `${winner.winnings.length} bracket${winner.winnings.length !== 1 ? 's' : ''} won`,
+              winner.winnings.length > 0 ? `${winner.winnings.length} bracket${winner.winnings.length !== 1 ? 's' : ''} won` : null,
               ...sidePots.map(pot => pot.name),
-            ].join(' · ')
+            ].filter(Boolean).join(' · ')
 
             return (
               <li key={winnerKey} className={styles.resultRow}>
@@ -113,6 +113,16 @@ export default function PayoutsResultsCard({
                         ))}
                       </div>
                     ))}
+                    {sidePots.length > 0 ? (
+                      <div className={styles.resultGroup}>
+                        <span className={styles.resultGroupTitle}>Side pots</span>
+                        {sidePots.map(pot => (
+                          <span key={pot.name} className={styles.meta}>
+                            {`${pot.name} · ${formatCurrency(pot.amount)}${pot.split ? ' (split)' : ''}`}
+                          </span>
+                        ))}
+                      </div>
+                    ) : null}
                   </div>
                 ) : null}
               </li>

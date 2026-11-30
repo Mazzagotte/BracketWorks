@@ -97,6 +97,15 @@ def detect_bye_misconfiguration_errors(brackets_result: dict, bracket_size: int)
 
     return errors
 
+BRACKETS_LOCKED_DETAIL = "Scores are locked and payouts are calculated. Unlock scores with a reason before changing brackets."
+
+
+def _ensure_brackets_editable(tournament: models.Tournament) -> None:
+    """Brackets decide the saved payouts, so they can't change while scores are locked."""
+    if tournament is not None and tournament.scores_locked:
+        raise HTTPException(status_code=423, detail=BRACKETS_LOCKED_DETAIL)
+
+
 class MatchScoreUpdate(BaseModel):
     bracket_id: str  # Format: "scratch_1" or "handicap_2"
     round_index: int
@@ -147,7 +156,8 @@ def update_match_score_endpoint(
                 return JSONResponse(status_code=replay_or_record.status_code, content=replay_or_record.response_body)
             idempotency_record = replay_or_record
 
-        verify_owned_tournament_access(db, tournament_id, current_user, permission="manage_scores")
+        tournament = verify_owned_tournament_access(db, tournament_id, current_user, permission="manage_scores")
+        _ensure_brackets_editable(tournament)
 
         # Get the current tournament brackets
         brackets_data = load_brackets_simple(db, tournament_id, squad_id)
@@ -275,6 +285,7 @@ def generate_tournament_brackets_endpoint(
                 return result
         
         # Generate new brackets (either no existing brackets or forced regeneration)
+        _ensure_brackets_editable(tournament)
         # Get bracket settings for the tournament
         bracket_settings = db.query(models.BracketSettings).filter(
             models.BracketSettings.tournament_id == tournament_id
@@ -623,8 +634,9 @@ def delete_tournament_brackets(
 ):
     """Delete existing brackets for a tournament/squad"""
     try:
-        verify_owned_tournament_access(db, tournament_id, current_user)
-        
+        tournament = verify_owned_tournament_access(db, tournament_id, current_user)
+        _ensure_brackets_editable(tournament)
+
         deleted = delete_brackets_simple(db, tournament_id, squad_id)
         if not deleted:
             raise HTTPException(status_code=404, detail="No brackets found to delete")

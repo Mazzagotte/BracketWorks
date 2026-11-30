@@ -15,6 +15,11 @@ export default function ExplainPayoutsModal({ isOpen, onClose }: ExplainPayoutsM
         <p>
           Payout amounts are set in tournament settings under Bracket settings.
           You choose fixed amounts for 1st and 2nd place, and the house take is whatever remains of the entry fees collected.
+          If a bracket is not full, 1st and 2nd still get their full amounts and the house takes the difference.
+        </p>
+        <p>
+          Payouts appear here only after you run Calculate payouts on the Scores page, which locks the scores and saves the payouts.
+          If you unlock scores, the saved payouts are cleared until you calculate again.
         </p>
       </section>
       <section>

@@ -372,3 +372,46 @@ def test_without_bracket_side_events_counts_are_left_alone(api_client, db_sessio
 
     assert body["players_updated"] == 0
     assert _bw_players(db_session, bw_id)[0].program_entry_counts == {"handicap": 4}
+
+
+def test_paid_bracket_money_carries_into_amount_paid(api_client, db_session, auth_identity):
+    tc = _tc_tournament(db_session, auth_identity.user)
+    paid_reg, paid_bowler, _ = _register(db_session, tc, "Ann", "Lee", average=180)
+    paid_reg.payment_status = "paid"
+    _buy_brackets(db_session, tc, paid_reg, paid_bowler, 3)
+    _buy_brackets(db_session, tc, paid_reg, paid_bowler, 1, scoring="scratch")
+    unpaid_reg, unpaid_bowler, _ = _register(db_session, tc, "Bob", "Ray", average=170)
+    _buy_brackets(db_session, tc, unpaid_reg, unpaid_bowler, 2)
+    refunded_reg, refunded_bowler, _ = _register(db_session, tc, "Cy", "Fox", average=160)
+    refunded_reg.payment_status = "refunded"
+    _buy_brackets(db_session, tc, refunded_reg, refunded_bowler, 2)
+
+    bw_id = _sync(api_client, tc, auth_identity.headers, dry_run=False).json()["bw_tournament_id"]
+
+    ann, bob, cy = _bw_players(db_session, bw_id)
+    assert ann.amount_paid == 20.0  # 4 brackets x $5, paid in TC
+    assert bob.amount_paid == 0.0   # not paid yet: collected at the desk
+    assert cy.amount_paid == 0.0    # refunded in TC
+
+
+def test_resend_raises_amount_paid_but_never_lowers_desk_payments(api_client, db_session, auth_identity):
+    tc = _tc_tournament(db_session, auth_identity.user)
+    registration, bowler, _ = _register(db_session, tc, "Ann", "Lee", average=180)
+    _buy_brackets(db_session, tc, registration, bowler, 2)
+    bw_id = _sync(api_client, tc, auth_identity.headers, dry_run=False).json()["bw_tournament_id"]
+    assert _bw_players(db_session, bw_id)[0].amount_paid == 0.0
+
+    registration.payment_status = "paid"
+    db_session.commit()
+    body = _sync(api_client, tc, auth_identity.headers, dry_run=False).json()
+    assert body["payments_updated"] == 1
+    assert body["squads_needing_regeneration"] == []
+    player = _bw_players(db_session, bw_id)[0]
+    assert player.amount_paid == 10.0
+
+    # The desk took extra cash in BracketWorks; a re-send must not wipe it out.
+    player.amount_paid = 25.0
+    db_session.commit()
+    body = _sync(api_client, tc, auth_identity.headers, dry_run=False).json()
+    assert body["payments_updated"] == 0
+    assert _bw_players(db_session, bw_id)[0].amount_paid == 25.0
