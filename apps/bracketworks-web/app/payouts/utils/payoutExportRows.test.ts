@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest'
 
-import { buildPayoutExportRows, buildSidePotByPlayer } from './payoutExportRows'
+import { buildPayoutExportRows, buildSidePotByPlayer, splitPotCents } from './payoutExportRows'
 
 describe('payoutExportRows', () => {
-  it('groups side-pot pools by winner id', () => {
+  it('groups side-pot winnings by winner id and splits tied pots evenly', () => {
     const byPlayer = buildSidePotByPlayer([
       {
         name: 'High Game',
@@ -33,14 +33,18 @@ describe('payoutExportRows', () => {
     ])
 
     expect(byPlayer['11']).toEqual([
-      { name: 'High Game', pool: 120 },
-      { name: 'High Series', pool: 80 },
+      { name: 'High Game', amount: 120, split: false, playerName: undefined },
+      { name: 'High Series', amount: 80, split: false, playerName: undefined },
+      { name: 'Tied Pot', amount: 12.5, split: true, playerName: undefined },
     ])
-    expect(byPlayer['22']).toEqual([{ name: 'Clean Game', pool: 50 }])
+    expect(byPlayer['22']).toEqual([
+      { name: 'Clean Game', amount: 50, split: false, playerName: undefined },
+      { name: 'Tied Pot', amount: 12.5, split: true, playerName: undefined },
+    ])
     expect(byPlayer.null).toBeUndefined()
   })
 
-  it('builds payout rows with rounded totals and program win counts', () => {
+  it('builds payout rows with cent totals and program win counts', () => {
     const rows = buildPayoutExportRows(
       [
         {
@@ -56,8 +60,8 @@ describe('payoutExportRows', () => {
       ],
       {
         '11': [
-          { name: 'High Game', pool: 49.5 },
-          { name: 'High Series', pool: 50.4 },
+          { name: 'High Game', amount: 49.5, split: false },
+          { name: 'High Series', amount: 50.4, split: false },
         ],
       },
       new Set(['11']),
@@ -68,14 +72,29 @@ describe('payoutExportRows', () => {
     expect(rows[0]).toMatchObject({
       rank: 1,
       playerName: 'Alex Lane',
-      bracketTotal: 135,
-      sidePotTotal: 100,
-      totalWon: 235,
+      bracketTotal: 134.7,
+      sidePotTotal: 99.9,
+      totalWon: 234.6,
       scratchCount: 1,
       handicapCount: 1,
       otherCount: 1,
       isPaid: true,
       paidAt: '2026-10-09T01:05:00.000Z',
     })
+  })
+
+  it('uses the API share for tied pots and gives leftover cents to the first winner', () => {
+    const byPlayer = buildSidePotByPlayer([
+      { name: 'Odd Tie', pool: 10.01, status: 'tied', winners: [{ playerId: '1' }, { playerId: '2' }] },
+      { name: 'API Shares', pool: 9, status: 'tied', winners: [{ playerId: '1', amount: 4.5 }, { playerId: '3', amount: 4.5 }] },
+    ])
+    expect(byPlayer['1']?.map(win => win.amount)).toEqual([5.01, 4.5])
+    expect(byPlayer['2']?.map(win => win.amount)).toEqual([5])
+    expect(byPlayer['3']?.map(win => win.amount)).toEqual([4.5])
+  })
+
+  it('splits pots in cents', () => {
+    expect(splitPotCents(25, 2)).toEqual([12.5, 12.5])
+    expect(splitPotCents(10, 3)).toEqual([3.34, 3.33, 3.33])
   })
 })

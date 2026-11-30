@@ -30,8 +30,8 @@ export default function ExplainScoresModal({ isOpen, onClose }: ExplainScoresMod
       <section>
         <h3>Locking scores</h3>
         <p>
-          Calculate payouts locks the scores so they are not changed by accident.
-          To make a correction later, choose Unlock scores and give a reason. Unlocking does not erase payout data.
+          Calculate payouts locks the scores so they are not changed by accident, then calculates and saves the payouts.
+          To make a correction later, choose Unlock scores and give a reason. Unlocking clears the saved payouts until you run Calculate payouts again.
         </p>
       </section>
       <section>

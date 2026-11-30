@@ -32,6 +32,7 @@ interface Reconciliation {
     collected: number
     expected_payout: number
     house_retained: number
+    refunds_owed?: number
     difference: number
   }
   public_results_ready: boolean
@@ -194,6 +195,9 @@ export default function TournamentFinalReview({ tournamentId, tournamentName, sq
             <div><dt>Collected</dt><dd>{formatCurrency(review.payouts.collected)}</dd></div>
             <div><dt>Expected payout</dt><dd>{formatCurrency(review.payouts.expected_payout)}</dd></div>
             <div><dt>House retained</dt><dd>{formatCurrency(review.payouts.house_retained)}</dd></div>
+            {review.payouts.refunds_owed ? (
+              <div><dt>Refunds owed to bowlers</dt><dd>{formatCurrency(review.payouts.refunds_owed)}</dd></div>
+            ) : null}
             <div><dt>Difference</dt><dd className={styles.moneyEmphasis}>{formatCurrency(review.payouts.difference)}</dd></div>
           </dl>
 

@@ -1,4 +1,4 @@
-import { AggregatedWinner } from './payoutExportRows'
+import { AggregatedWinner, SidePotByPlayer, roundCents } from './payoutExportRows'
 
 export type WinnerRecord = {
   player_id: number
@@ -16,7 +16,14 @@ export type PaymentSummary = {
   remainingAmount: number
 }
 
-export function aggregateWinnersByPlayer(winners: WinnerRecord[]): AggregatedWinner[] {
+/**
+ * One row per bowler. total_won includes side-pot winnings, and bowlers who won
+ * only a side pot are included so they are paid too.
+ */
+export function aggregateWinnersByPlayer(
+  winners: WinnerRecord[],
+  sidePotByPlayer: SidePotByPlayer = {},
+): AggregatedWinner[] {
   const byPlayer: Record<string, AggregatedWinner> = {}
 
   for (const winner of winners) {
@@ -39,6 +46,29 @@ export function aggregateWinnersByPlayer(winners: WinnerRecord[]): AggregatedWin
       payout_percentage: winner.payout_percentage,
       split_pot: winner.split_pot,
     })
+  }
+
+  for (const winner of Object.values(byPlayer)) {
+    winner.bracket_won = roundCents(winner.total_won)
+    winner.side_pot_won = 0
+  }
+
+  for (const [playerId, wins] of Object.entries(sidePotByPlayer)) {
+    const sidePotTotal = roundCents(wins.reduce((sum, win) => sum + win.amount, 0))
+    const existing = byPlayer[playerId]
+    if (existing) {
+      existing.side_pot_won = sidePotTotal
+      existing.total_won = roundCents((existing.bracket_won ?? 0) + sidePotTotal)
+    } else {
+      byPlayer[playerId] = {
+        player_id: Number(playerId),
+        player_name: wins.find(win => win.playerName)?.playerName ?? 'Side pot winner',
+        total_won: sidePotTotal,
+        bracket_won: 0,
+        side_pot_won: sidePotTotal,
+        winnings: [],
+      }
+    }
   }
 
   return Object.values(byPlayer).sort((a, b) => b.total_won - a.total_won)

@@ -20,9 +20,9 @@ import ExplainPayoutsModal from './ExplainPayoutsModal'
 import { useToast } from '../components/Toast'
 import { logger } from '../lib/logger'
 import { getSelectedTournamentId } from '../lib/selection-session'
-import { getPayoutUnlockKey } from '../lib/storageKeys'
 import { formatSquadDate } from '../lib/squadDate'
 import { aggregateWinnersByPlayer, buildPaymentSummary, filterWinnersByName } from './utils/payoutViewModel'
+import { buildSidePotByPlayer } from './utils/payoutExportRows'
 import PayoutsQuickActions from './components/PayoutsQuickActions'
 import PayoutsSummaryCard from './components/PayoutsSummaryCard'
 import PayoutsSearchPanel from './components/PayoutsSearchPanel'
@@ -46,7 +46,6 @@ export default function PayoutsPage() {
   const paidKeys = useMemo(() => new Set(paidRecords?.keys()), [paidRecords])
   const [, setScoreRows] = useState<ScoreRow[]>([])
   const [expandedKeys, setExpandedKeys] = useState<Set<string>>(new Set())
-  const [isUnlocked, setIsUnlocked] = useState(false)
   const [isPayoutsGuideOpen, setIsPayoutsGuideOpen] = useState(false)
 
   useEffect(() => {
@@ -65,27 +64,6 @@ export default function PayoutsPage() {
     }
   }, [])
 
-  // Payout access becomes persistent per tournament/squad after Calculate Payouts is confirmed.
-  useEffect(() => {
-    if (typeof window === 'undefined') return
-
-    const key = getPayoutUnlockKey(selectedTournament?.id ?? null, selectedSquad?.id ?? null)
-    if (!key) {
-      setIsUnlocked(false)
-      return
-    }
-
-    const unlockedFromScoresFlow = sessionStorage.getItem('payouts_unlocked') === '1'
-    if (unlockedFromScoresFlow) {
-      sessionStorage.removeItem('payouts_unlocked')
-      storage.setItem(key, '1')
-      setIsUnlocked(true)
-      return
-    }
-
-    setIsUnlocked(storage.getItem(key) === '1')
-  }, [selectedSquad, selectedTournament])
-
   const toggleExpanded = useCallback((key: string) => {
     setExpandedKeys(prev => {
       const next = new Set(prev)
@@ -95,14 +73,16 @@ export default function PayoutsPage() {
     })
   }, [])
 
-  const { payoutData, loading, error, loadPayoutData } =
+  // Payouts exist only after Calculate payouts (Scores page) saves them; there is no preview.
+  const { payoutData, calculatedState, loading, error, loadPayoutData } =
     usePayouts(selectedTournament?.id ?? null, selectedSquad?.id ?? null)
+  const isCalculated = calculatedState === 'yes'
 
   usePayoutSetup({
     isAuthInitialized,
     isUserAuthenticated,
     authToken: effectiveAuthToken,
-    isUnlocked,
+    isUnlocked: isCalculated,
     selectionRefreshKey,
     selectedTournament,
     selectedSquad,
@@ -117,9 +97,9 @@ export default function PayoutsPage() {
   }, [fetchTournaments])
 
   useEffect(() => {
-    if (!selectedTournament || !isUnlocked) return
+    if (!selectedTournament) return
     loadPayoutData()
-  }, [isUnlocked, loadPayoutData, selectedSquad, selectedTournament])
+  }, [loadPayoutData, selectedSquad, selectedTournament])
 
   useEffect(() => {
     setPaidRecords(null)
@@ -148,9 +128,16 @@ export default function PayoutsPage() {
       addToast({ type: 'error', message: 'Payment status could not be saved. Please try again.', duration: 5000 })
     }
   }, [addToast, paidRecords, selectedTournament])
+  const sidePotAccounting = useSidePotAccounting(payoutData)
+  const sidePotWinsByPlayer = useMemo(
+    () => buildSidePotByPlayer(sidePotAccounting.summaries),
+    [sidePotAccounting.summaries],
+  )
+
+  // Bracket and side-pot winnings per bowler, including side-pot-only winners.
   const aggregatedWinners = useMemo(
-    () => aggregateWinnersByPlayer(payoutData?.winners_by_bracket ?? []),
-    [payoutData],
+    () => aggregateWinnersByPlayer(payoutData?.winners_by_bracket ?? [], sidePotWinsByPlayer),
+    [payoutData, sidePotWinsByPlayer],
   )
 
   const { totalUniqueWinners, paidCount, remainingAmount } = useMemo(
@@ -162,8 +149,6 @@ export default function PayoutsPage() {
     () => filterWinnersByName(aggregatedWinners, searchFirstName, searchLastName),
     [aggregatedWinners, searchFirstName, searchLastName],
   )
-
-  const sidePotAccounting = useSidePotAccounting(payoutData)
 
   const {
     isExportingExcel,
@@ -219,7 +204,11 @@ export default function PayoutsPage() {
     )
   }
 
-  if (!isUnlocked) {
+  if (selectedTournament && calculatedState === 'unknown') {
+    return <Page><p className={styles.status} role="status">Loading payouts...</p></Page>
+  }
+
+  if (calculatedState === 'no') {
     return (
       <NoTournamentState
         title="Payouts not calculated yet"
@@ -289,14 +278,14 @@ export default function PayoutsPage() {
 
         {loading ? (
           <Card aria-label="Payout results">
-            <p className={styles.status} role="status">Calculating payouts...</p>
+            <p className={styles.status} role="status">Loading payouts...</p>
           </Card>
         ) : aggregatedWinners.length === 0 ? (
           <Card aria-label="Payout results">
             <EmptyState
               icon={<Trophy size={ICON_SIZE['2xl']} aria-hidden="true" />}
-              title="No payouts calculated yet"
-              description="Complete brackets first, then return here to review and mark payouts."
+              title="No bracket winners yet"
+              description="Payouts were calculated before any bracket had a winner. Unlock scores, finish entering them, then run Calculate payouts again."
               action={(
                 <>
                   <Link href="/brackets" className={buttonClassName({ variant: 'primary' })}>Go to brackets</Link>

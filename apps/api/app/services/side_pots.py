@@ -1,12 +1,25 @@
 from __future__ import annotations
 
+from decimal import ROUND_DOWN, Decimal
 from typing import Any
 
 from sqlalchemy import and_
 from sqlalchemy.orm import Session
 
 from ..core import models
-from ..core.money import money_decimal, money_float
+from ..core.money import CENT, money_decimal, money_float
+
+
+def split_pot(pool: Decimal, winner_count: int) -> list[Decimal]:
+    """Split a pot evenly between tied winners; leftover cents go to the first winners listed."""
+    if winner_count <= 0:
+        return []
+    base = (pool / winner_count).quantize(CENT, rounding=ROUND_DOWN)
+    shares = [base] * winner_count
+    leftover_cents = int(((pool - base * winner_count) / CENT).to_integral_value())
+    for index in range(leftover_cents):
+        shares[index % winner_count] += CENT
+    return shares
 
 DEFAULT_SIDE_POTS: list[dict[str, Any]] = [
     {"key": "high_game_scratch", "name": "High Game Scratch", "enabled": False},
@@ -128,6 +141,7 @@ def calculate_side_pot_accounting(
             "entry_fee": money_float(settings.get("entry_fee")),
             "prize_amount": money_float(settings.get("prize_amount")),
             "total_pool": 0.0,
+            "house_take": 0.0,
             "summaries": [],
         }
 
@@ -145,6 +159,7 @@ def calculate_side_pot_accounting(
 
     rows = query.all()
 
+    entry_fee_value = money_decimal(settings.get("entry_fee"))
     per_entry_pool_value = money_decimal(settings.get("prize_amount"))
     if per_entry_pool_value <= 0:
         per_entry_pool_value = money_decimal(settings.get("entry_fee"))
@@ -208,6 +223,15 @@ def calculate_side_pot_accounting(
 
         entry_count = len(entrants)
         pool = money_decimal(entry_count * per_entry_pool_value)
+        # The house keeps whatever each entry pays above its prize contribution
+        # (negative when the house adds money to the pot).
+        collected = money_decimal(entry_count * entry_fee_value)
+        house_take = collected - pool
+
+        # Ties split the pot evenly between the tied bowlers.
+        if status in {"complete", "tied"} and winners:
+            shares = split_pot(pool, len(winners))
+            winners = [{**winner, "amount": money_float(share)} for winner, share in zip(winners, shares)]
 
         summaries.append(
             {
@@ -215,6 +239,8 @@ def calculate_side_pot_accounting(
                 "name": pot_name,
                 "entry_count": entry_count,
                 "pool": money_float(pool),
+                "collected": money_float(collected),
+                "house_take": money_float(house_take),
                 "status": status,
                 "winning_metric": winning_metric,
                 "winners": winners,
@@ -225,6 +251,7 @@ def calculate_side_pot_accounting(
         )
 
     total_pool = money_float(sum(money_decimal(summary["pool"]) for summary in summaries))
+    total_house = money_float(sum(money_decimal(summary["house_take"]) for summary in summaries))
 
     return {
         "tournament_id": tournament_id,
@@ -232,5 +259,6 @@ def calculate_side_pot_accounting(
         "entry_fee": money_float(settings.get("entry_fee")),
         "prize_amount": money_float(settings.get("prize_amount")),
         "total_pool": total_pool,
+        "house_take": total_house,
         "summaries": summaries,
     }

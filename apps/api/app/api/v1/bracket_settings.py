@@ -10,6 +10,7 @@ from app.core import models, schemas
 from app.core.handicap import calculate_handicap_pins
 from app.core.bracket_programs import normalize_bowler_bracket_entries, normalize_bracket_programs
 from app.services.payouts import reset_payouts_if_needed
+from app.services.payout_records import refresh_saved_payouts
 from typing import Optional
 import logging
 
@@ -263,6 +264,8 @@ def create_bracket_settings(
                 except Exception as e:
                     logger.error(f"Failed to recalculate handicaps: {e}")
 
+            refresh_saved_payouts(db, existing_settings.tournament_id, current_user)
+            db.refresh(existing_settings)
             return existing_settings
         else:
             # Create new settings
@@ -406,6 +409,8 @@ def update_bracket_settings(
             except Exception as e:
                 logger.error(f"Failed to recalculate handicaps: {e}")
 
+        refresh_saved_payouts(db, db_settings.tournament_id, current_user)
+        db.refresh(db_settings)
         return db_settings
     except HTTPException:
         db.rollback()

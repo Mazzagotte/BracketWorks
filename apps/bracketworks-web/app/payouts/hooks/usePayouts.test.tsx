@@ -137,6 +137,37 @@ describe('usePayouts', () => {
     })
   })
 
+  it('reads saved payouts only and reports when they have not been calculated', async () => {
+    mockApiFetch.mockResolvedValueOnce(
+      new Response(JSON.stringify({ detail: 'Payouts have not been calculated' }), { status: 404 }),
+    )
+
+    const { result } = renderHook(() => usePayouts(7, 3))
+    expect(result.current.calculatedState).toBe('unknown')
+
+    await act(async () => {
+      await result.current.loadPayoutData()
+    })
+
+    expect(mockApiFetch).toHaveBeenCalledWith('/api/v1/payouts/saved/7?squad_id=3')
+    expect(mockApiFetch.mock.calls.some(([url]) => String(url).includes('/payouts/calculate/'))).toBe(false)
+    expect(result.current.calculatedState).toBe('no')
+    expect(result.current.payoutData).toBeNull()
+    expect(result.current.error).toBeNull()
+  })
+
+  it('marks payouts calculated once saved payouts load', async () => {
+    mockApiFetch.mockResolvedValueOnce(createPayoutResponse('Saved Data'))
+    const { result } = renderHook(() => usePayouts(1, null))
+
+    await act(async () => {
+      await result.current.loadPayoutData()
+    })
+
+    expect(result.current.calculatedState).toBe('yes')
+    expect(result.current.payoutData?.scratch_brackets[0]?.bracket_name).toBe('Saved Data')
+  })
+
   it('falls back to bowlers when live entries returns no players', async () => {
     mockApiFetch
       .mockResolvedValueOnce(new Response(JSON.stringify({ entries: [] }), { status: 200 }))

@@ -70,6 +70,8 @@ def api_client() -> Iterator[TestClient]:
     settings.REFRESH_TOKEN_COOKIE_SECURE = False
     settings.CSRF_COOKIE_SECURE = False
     rate_limiter._require_redis = False
+    # Each test starts with fresh rate-limit counters so tests don't throttle each other.
+    rate_limiter._memory_store.clear()
     deps.SessionLocal = TestingSessionLocal
 
     client = TestClient(app)

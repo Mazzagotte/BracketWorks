@@ -219,7 +219,7 @@ def test_finalized_payout_reopen_requires_reason_and_preserves_score_lock(api_cl
     assert summary.is_finalized is False
 
 
-def test_payout_calculate_requires_tournament_access(
+def test_saved_payouts_require_tournament_access(
     api_client: TestClient,
     auth_identity,
     db_session,
@@ -234,33 +234,33 @@ def test_payout_calculate_requires_tournament_access(
     outsider_headers = make_auth_headers(outsider_user)
 
     forbidden = api_client.get(
-        f"/api/v1/payouts/calculate/{tournament['id']}?squad_id={squad['id']}",
+        f"/api/v1/payouts/saved/{tournament['id']}?squad_id={squad['id']}",
         headers=outsider_headers,
     )
     assert forbidden.status_code == 403
 
 
-def test_payout_calculate_rejects_invalid_house_percentage(api_client: TestClient, auth_identity):
+def test_payout_save_rejects_invalid_house_percentage(api_client: TestClient, auth_identity):
     tournament = _create_tournament(api_client, auth_identity.headers, "House Percentage Guard")
     squad = _create_squad(api_client, auth_identity.headers, tournament["id"])
     _configure_and_seed_for_brackets(api_client, auth_identity.headers, tournament["id"], squad["id"])
 
-    too_low = api_client.get(
-        f"/api/v1/payouts/calculate/{tournament['id']}?squad_id={squad['id']}&house_percentage=-1",
+    too_low = api_client.post(
+        f"/api/v1/payouts/save/{tournament['id']}?squad_id={squad['id']}&house_percentage=-1",
         headers=auth_identity.headers,
     )
     assert too_low.status_code == 400
     assert "House percentage" in too_low.json()["detail"]
 
-    too_high = api_client.get(
-        f"/api/v1/payouts/calculate/{tournament['id']}?squad_id={squad['id']}&house_percentage=101",
+    too_high = api_client.post(
+        f"/api/v1/payouts/save/{tournament['id']}?squad_id={squad['id']}&house_percentage=101",
         headers=auth_identity.headers,
     )
     assert too_high.status_code == 400
     assert "House percentage" in too_high.json()["detail"]
 
 
-def test_payout_calculate_includes_backend_side_pot_accounting(api_client: TestClient, auth_identity):
+def test_saved_payouts_include_backend_side_pot_accounting(api_client: TestClient, auth_identity):
     tournament = _create_tournament(api_client, auth_identity.headers, "Side Pot Authority")
     squad = _create_squad(api_client, auth_identity.headers, tournament["id"])
 
@@ -344,8 +344,13 @@ def test_payout_calculate_includes_backend_side_pot_accounting(api_client: TestC
         )
         assert score_response.status_code == 200, score_response.text
 
+    saved = api_client.post(
+        f"/api/v1/payouts/save/{tournament['id']}?squad_id={squad['id']}",
+        headers=auth_identity.headers,
+    )
+    assert saved.status_code == 200, saved.text
     calculate = api_client.get(
-        f"/api/v1/payouts/calculate/{tournament['id']}?squad_id={squad['id']}",
+        f"/api/v1/payouts/saved/{tournament['id']}?squad_id={squad['id']}",
         headers=auth_identity.headers,
     )
     assert calculate.status_code == 200, calculate.text
@@ -360,13 +365,13 @@ def test_payout_calculate_includes_backend_side_pot_accounting(api_client: TestC
     assert summary["entry_count"] == 2
     assert summary["status"] == "complete"
     assert summary["winning_metric"] == 220
-    assert summary["winners"] == [{"player_id": player1["id"], "player_name": "Side Pot Player 1"}]
+    assert summary["winners"] == [{"player_id": player1["id"], "player_name": "Side Pot Player 1", "amount": 20.0}]
     assert summary["winner_id"] == player1["id"]
     assert summary["winner_name"] == "Side Pot Player 1"
     assert summary["winner_metric"] == 220
 
 
-def test_payout_side_pot_marks_ties_without_legacy_winner(api_client: TestClient, auth_identity):
+def test_payout_side_pot_tie_splits_pot_without_legacy_winner(api_client: TestClient, auth_identity):
     tournament = _create_tournament(api_client, auth_identity.headers, "Side Pot Tie")
     squad = _create_squad(api_client, auth_identity.headers, tournament["id"])
 
@@ -446,8 +451,13 @@ def test_payout_side_pot_marks_ties_without_legacy_winner(api_client: TestClient
         )
         assert score_response.status_code == 200, score_response.text
 
+    saved = api_client.post(
+        f"/api/v1/payouts/save/{tournament['id']}?squad_id={squad['id']}",
+        headers=auth_identity.headers,
+    )
+    assert saved.status_code == 200, saved.text
     calculate = api_client.get(
-        f"/api/v1/payouts/calculate/{tournament['id']}?squad_id={squad['id']}",
+        f"/api/v1/payouts/saved/{tournament['id']}?squad_id={squad['id']}",
         headers=auth_identity.headers,
     )
     assert calculate.status_code == 200, calculate.text
@@ -460,9 +470,10 @@ def test_payout_side_pot_marks_ties_without_legacy_winner(api_client: TestClient
     assert summary is not None
     assert summary["status"] == "tied"
     assert summary["winning_metric"] == 220
+    # Ties split the pot evenly ($20 pool, two winners).
     assert summary["winners"] == [
-        {"player_id": player1["id"], "player_name": "Tie Player 1"},
-        {"player_id": player2["id"], "player_name": "Tie Player 2"},
+        {"player_id": player1["id"], "player_name": "Tie Player 1", "amount": 10.0},
+        {"player_id": player2["id"], "player_name": "Tie Player 2", "amount": 10.0},
     ]
     assert summary["winner_id"] is None
     assert summary["winner_name"] is None
@@ -563,8 +574,13 @@ def test_payout_side_pot_series_stays_pending_until_all_scores_complete(api_clie
     )
     assert score_two.status_code == 200, score_two.text
 
+    saved = api_client.post(
+        f"/api/v1/payouts/save/{tournament['id']}?squad_id={squad['id']}",
+        headers=auth_identity.headers,
+    )
+    assert saved.status_code == 200, saved.text
     calculate = api_client.get(
-        f"/api/v1/payouts/calculate/{tournament['id']}?squad_id={squad['id']}",
+        f"/api/v1/payouts/saved/{tournament['id']}?squad_id={squad['id']}",
         headers=auth_identity.headers,
     )
     assert calculate.status_code == 200, calculate.text

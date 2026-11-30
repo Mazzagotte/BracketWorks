@@ -27,6 +27,10 @@ export interface BracketPayout {
 }
 
 export interface PayoutSummary {
+  calculated?: boolean
+  calculated_at?: string | null
+  is_finalized?: boolean
+  house_take?: number
   total_prize_pool: number
   total_scratch_pool: number
   total_handicap_pool: number
@@ -58,6 +62,7 @@ export interface PayoutSummary {
       winners: Array<{
         player_id: number
         player_name: string
+        amount?: number
       }>
       winner_id: number | null
       winner_name: string | null
@@ -119,8 +124,15 @@ export interface EntryData {
   }
 }
 
+/**
+ * 'unknown' until the first load finishes; 'no' means Calculate payouts has not
+ * run (or scores were unlocked since). There is no unsaved preview.
+ */
+export type PayoutsCalculatedState = 'unknown' | 'yes' | 'no'
+
 export function usePayouts(tournamentId: number | null, selectedSquadId: number | null) {
   const [payoutData, setPayoutData] = useState<PayoutSummary | null>(null)
+  const [calculatedState, setCalculatedState] = useState<PayoutsCalculatedState>('unknown')
   const [entryData, setEntryData] = useState<EntryData | null>(null)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -149,7 +161,7 @@ export function usePayouts(tournamentId: number | null, selectedSquadId: number 
       }
 
       const squadParam = selectedSquadId ? `?squad_id=${selectedSquadId}` : ''
-      const url = `/api/v1/payouts/calculate/${tournamentId}${squadParam}`
+      const url = `/api/v1/payouts/saved/${tournamentId}${squadParam}`
       logger.debug('Loading payouts from', { url })
       
       const response = await apiFetch(API(url))
@@ -164,11 +176,13 @@ export function usePayouts(tournamentId: number | null, selectedSquadId: number 
         const data = await response.json()
         logger.debug('Payout data loaded', { bracketCount: data ? Object.keys(data).length : 0 })
         setPayoutData(data)
+        setCalculatedState('yes')
         setLastRefresh(new Date())
       } else if (response.status === 404) {
-        logger.warn('No brackets found for tournament')
+        // Payouts have not been calculated (saved) yet.
         setError(null)
         setPayoutData(null)
+        setCalculatedState('no')
       } else {
         const errorData = await response.json()
         logger.error('Payout error', { errorData })
@@ -184,6 +198,11 @@ export function usePayouts(tournamentId: number | null, selectedSquadId: number 
         setLoading(false)
       }
     }
+  }, [tournamentId, selectedSquadId])
+
+  useEffect(() => {
+    setCalculatedState('unknown')
+    setPayoutData(null)
   }, [tournamentId, selectedSquadId])
 
   const loadEntryData = useCallback(async () => {
@@ -271,6 +290,7 @@ export function usePayouts(tournamentId: number | null, selectedSquadId: number 
 
   return {
     payoutData,
+    calculatedState,
     entryData,
     loading,
     error,

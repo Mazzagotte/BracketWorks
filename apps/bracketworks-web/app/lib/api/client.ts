@@ -19,6 +19,27 @@ import {
   type AuthFetchCacheEntry,
 } from './cache'
 
+/**
+ * Readable message from an API error body. FastAPI `detail` can be a string,
+ * an object with a `message`, or a list of validation errors with `msg`.
+ */
+export function errorMessageFromBody(body: unknown): string | null {
+  if (!body || typeof body !== 'object') return null
+  const { detail, message } = body as { detail?: unknown; message?: unknown }
+  if (typeof detail === 'string' && detail) return detail
+  if (Array.isArray(detail)) {
+    const parts = detail
+      .map(item => (item && typeof item === 'object' && typeof (item as { msg?: unknown }).msg === 'string' ? (item as { msg: string }).msg : null))
+      .filter((part): part is string => Boolean(part))
+    if (parts.length > 0) return parts.join('; ')
+  }
+  if (detail && typeof detail === 'object' && typeof (detail as { message?: unknown }).message === 'string') {
+    return (detail as { message: string }).message
+  }
+  if (typeof message === 'string' && message) return message
+  return null
+}
+
 function getBackendBaseUrl(): string {
   if (typeof window !== 'undefined') return ''
   const configured = process.env.NEXT_PUBLIC_BACKEND_URL || 'http://localhost:8001'
@@ -166,7 +187,7 @@ export class ApiClient {
         let errorDetails: unknown = null
         try {
           const errData = await response.json()
-          errorMessage = errData.detail || errData.message || errorMessage
+          errorMessage = errorMessageFromBody(errData) || errorMessage
           errorDetails = errData
         } catch { /* non-JSON error body */ }
 

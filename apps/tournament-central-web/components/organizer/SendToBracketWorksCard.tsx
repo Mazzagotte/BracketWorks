@@ -46,6 +46,7 @@ function PreviewDetails({ summary }: { summary: BracketWorksSyncSummary }) {
   const rows = [
     { label: 'New bowlers', value: summary.players_created },
     { label: 'Updated bowlers', value: summary.players_updated },
+    ...(summary.payments_updated ? [{ label: 'Bracket payments brought over', value: summary.payments_updated }] : []),
     { label: 'Already up to date', value: summary.unchanged },
     { label: 'New squads', value: summary.squads_created },
   ];

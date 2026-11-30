@@ -9,6 +9,8 @@ export type BracketWorksSyncSummary = {
   squads_created: number;
   players_created: number;
   players_updated: number;
+  /** Bowlers whose "amount paid" in BracketWorks rises to match brackets paid in TC. */
+  payments_updated?: number;
   unchanged: number;
   skipped: Array<{ name: string; reason: string }>;
   possible_duplicates: Array<{ name: string; bw_player_id: number; bw_name: string; squad: string }>;

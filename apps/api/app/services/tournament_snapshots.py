@@ -1,9 +1,10 @@
 from __future__ import annotations
 
 from datetime import datetime
+from decimal import Decimal
 from typing import Any
 
-from sqlalchemy import DateTime, func
+from sqlalchemy import DateTime, Numeric, func
 from sqlalchemy.orm import Session
 
 from ..core import models
@@ -45,7 +46,11 @@ TOURNAMENT_FIELDS = (
 
 
 def _json_value(value: Any) -> Any:
-    return value.isoformat() if isinstance(value, datetime) else value
+    if isinstance(value, datetime):
+        return value.isoformat()
+    if isinstance(value, Decimal):
+        return str(value)  # Numeric columns (e.g. payout adjustments); JSON can't hold Decimal
+    return value
 
 
 def _serialize_row(row: Any) -> dict[str, Any]:
@@ -57,6 +62,8 @@ def _deserialize_row(model: type, values: dict[str, Any]):
     for column in model.__table__.columns:
         if isinstance(column.type, DateTime) and decoded.get(column.name):
             decoded[column.name] = datetime.fromisoformat(decoded[column.name])
+        elif isinstance(column.type, Numeric) and isinstance(decoded.get(column.name), str):
+            decoded[column.name] = Decimal(decoded[column.name])
     return model(**decoded)
 
 

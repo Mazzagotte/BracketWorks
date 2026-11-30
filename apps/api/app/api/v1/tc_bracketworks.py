@@ -61,6 +61,8 @@ class _DesiredPlayer:
     division: str | None
     # {"handicap": n, "scratch": m} when TC sells brackets, else None (BracketWorks counts are left alone).
     bracket_entries: dict[str, int] | None = None
+    # Bracket money paid in TC (paid registrations only), in cents. None when TC doesn't sell brackets.
+    bracket_paid_cents: int | None = None
 
 
 def _normalize_name(value: str | None) -> str:
@@ -183,6 +185,13 @@ def _collect_desired_players(
             ).all():
                 bracket_rows_by_bowler.setdefault(row.bowler_id, []).append(row)
     counted_bowlers: dict[str, set[int]] = {}
+    paid_registration_ids = {
+        row[0]
+        for row in db.query(models.TcRegistration.id).filter(
+            models.TcRegistration.id.in_({entry.registration_id for entry in entries} or {0}),
+            models.TcRegistration.payment_status == "paid",
+        ).all()
+    }
 
     def add_brackets(item: _DesiredPlayer, bowler: models.TcRegistrationBowler) -> None:
         if not sells_brackets:
@@ -191,9 +200,13 @@ def _collect_desired_players(
         if bowler.id in seen:
             return
         seen.add(bowler.id)
-        counts = bracket_counts(bracket_rows_by_bowler.get(bowler.id, []))
+        rows = bracket_rows_by_bowler.get(bowler.id, [])
+        counts = bracket_counts(rows)
         totals = item.bracket_entries or {"handicap": 0, "scratch": 0}
         item.bracket_entries = {key: totals.get(key, 0) + counts.get(key, 0) for key in ("handicap", "scratch")}
+        # What this bowler already paid for brackets in TC, so BracketWorks' "Collected" is right.
+        paid_cents = sum(int(row.total_cents or 0) for row in rows) if bowler.registration_id in paid_registration_ids else 0
+        item.bracket_paid_cents = (item.bracket_paid_cents or 0) + paid_cents
 
     desired: dict[str, _DesiredPlayer] = {}
     skipped: list[dict] = []
@@ -339,6 +352,11 @@ def sync_to_bracketworks(
                 changes["average"] = item.average
             if item.bracket_entries is not None and _bracket_entries_differ(player, item.bracket_entries):
                 changes["bracket_entries"] = item.bracket_entries
+            # Raise "amount paid" when more has been paid in TC; never lower it here, so money
+            # taken at the desk in BracketWorks isn't overwritten. Refunds stay manual.
+            tc_paid = round((item.bracket_paid_cents or 0) / 100, 2)
+            if item.bracket_paid_cents is not None and tc_paid > float(player.amount_paid or 0):
+                changes["amount_paid"] = tc_paid
             if changes:
                 to_update.append((player, item, changes))
             else:
@@ -413,6 +431,7 @@ def sync_to_bracketworks(
         "players_created": len(to_create),
         "players_updated": len(to_update),
         "bracket_entries_updated": sum(1 for _player, _item, changes in to_update if "bracket_entries" in changes),
+        "payments_updated": sum(1 for _player, _item, changes in to_update if "amount_paid" in changes),
         "unchanged": unchanged,
         "skipped": skipped,
         "possible_duplicates": possible_duplicates,
@@ -481,9 +500,13 @@ def sync_to_bracketworks(
             )
             player.source = SOURCE_TC
             player.source_ref = item.ref
+            if item.bracket_paid_cents:
+                player.amount_paid = round(item.bracket_paid_cents / 100, 2)
             affected_squad_ids.add(squad.id)
 
         for player, _item, changes in to_update:
+            if "amount_paid" in changes:
+                player.amount_paid = changes["amount_paid"]
             if "full_name" in changes:
                 player.full_name = changes["full_name"]
             if "usbc_number" in changes:
