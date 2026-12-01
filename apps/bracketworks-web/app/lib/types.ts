@@ -63,6 +63,8 @@ export interface Player {
   amountPaid?: number;
   /** Side pots entered (dashboard summary). */
   sidePotCount?: number;
+  /** Brackets plus side pots, from the server (dashboard summary). */
+  totalDue?: number;
   programEntryCounts?: Record<string, number>;
   squad?: Squad;
   player_id?: number;

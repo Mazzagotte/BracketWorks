@@ -50,9 +50,42 @@ export interface BracketShortfall {
   with_byes: BracketShortfallOutcome | null
 }
 
-/** The organizer's answer to the shortfall popup, passed to generation. */
+/** The organizer's answers to the popups before generation, passed to generation. */
 export interface BracketShortfallChoice {
   useByes: string[]
+  /** True when the shortfall popup was answered (byes or refunds). */
+  confirmShortfall?: boolean
+  /** True once the director has decided about bowlers who still owe money. */
+  includeOwing?: boolean
+}
+
+/** A bowler who still owes money: brackets plus side pots, minus what they paid. */
+export interface OwingBowler {
+  player_id: number
+  full_name: string
+  bracket_cost: number
+  side_pot_cost: number
+  total_due: number
+  amount_paid: number
+  balance: number
+  status: 'due' | 'partial'
+  bracket_entries: number
+  side_pots_entered: string[]
+}
+
+export async function fetchOwingBowlers(tournamentId: number, squadId?: number): Promise<OwingBowler[]> {
+  const squadParam = squadId ? `&squad_id=${squadId}` : ''
+  const data = await apiClient.get<{ bowlers?: OwingBowler[] }>(
+    `/api/v1/bowlers/balances?tournament_id=${tournamentId}${squadParam}&owing_only=true`,
+    false,
+  )
+  return data.bowlers ?? []
+}
+
+/** The director's "Leave out" choice: clears these bowlers' bracket and side pot entries. */
+export async function leaveOutBowlers(tournamentId: number, playerIds: number[]): Promise<void> {
+  await apiClient.post('/api/v1/bowlers/leave-out', { tournament_id: tournamentId, player_ids: playerIds })
+  apiClient.clearCacheEntry(`/api/v1/bowlers?tournament_id=${tournamentId}`)
 }
 
 export async function fetchBracketShortfalls(tournamentId: number, squadId?: number): Promise<BracketShortfall[]> {
@@ -177,7 +210,11 @@ export function useBrackets() {
       const experimentalParam = experimentalEnabled ? '&use_experimental=true' : ''
       const attemptsParam = experimentalEnabled && attempts ? `&experimental_attempts=${attempts}` : ''
       const shortfallParam = shortfallChoice
-        ? `&confirm_shortfall=true${shortfallChoice.useByes.map(key => `&use_byes=${encodeURIComponent(key)}`).join('')}`
+        ? [
+            shortfallChoice.confirmShortfall !== false ? '&confirm_shortfall=true' : '',
+            shortfallChoice.includeOwing ? '&include_owing=true' : '',
+            ...shortfallChoice.useByes.map(key => `&use_byes=${encodeURIComponent(key)}`),
+          ].join('')
         : ''
 
       let data: BracketPreview

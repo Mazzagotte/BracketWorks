@@ -46,6 +46,10 @@ function getPaymentStatus(player: { bracketEntries?: Record<string, number>; tot
   const isPartial = hasPayableAmount && !needsEntryFee && !isPaid && player.amountPaid > 0;
   const canToggle = hasPayableAmount && !needsEntryFee;
   if (needsEntryFee) return { label: 'Set fee', tone: 'warning', isPaid, canToggle };
+  // Paid more than the entries cost (for example an entry was removed): money to refund.
+  if (player.amountPaid - player.totalCost > 0.009) {
+    return { label: `Credit $${(player.amountPaid - player.totalCost).toFixed(2)}`, tone: 'info', isPaid: true, canToggle };
+  }
   if (isPaid) return { label: 'Paid', tone: 'success', isPaid, canToggle };
   if (isPartial) return { label: 'Partial', tone: 'info', isPaid, canToggle };
   return { label: 'Due', tone: 'danger', isPaid, canToggle };

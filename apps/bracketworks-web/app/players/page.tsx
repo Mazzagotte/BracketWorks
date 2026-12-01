@@ -590,17 +590,28 @@ export default function PlayersPage() {
       }))
   }, [sidePots, players])
 
+  // totalCost here already includes side pots (usePlayerSidePots), so these match the server's balances.
   const paymentSummary = useMemo(() => {
-    const paidCount = players.filter(player => player.amountPaid >= player.totalCost && player.totalCost > 0).length
-    const dueCount = players.filter(player => player.totalCost > player.amountPaid).length
+    const paidCount = players.filter(player => player.totalCost > 0 && Math.abs(player.amountPaid - player.totalCost) <= 0.009).length
+    const dueCount = players.filter(player => player.totalCost - player.amountPaid > 0.009).length
     const outstandingAmount = players.reduce((sum, player) => sum + Math.max(0, player.totalCost - player.amountPaid), 0)
+    const creditCount = players.filter(player => player.amountPaid - player.totalCost > 0.009).length
+    const creditAmount = players.reduce((sum, player) => sum + Math.max(0, player.amountPaid - player.totalCost), 0)
 
     return {
       paidCount,
       dueCount,
       outstandingAmount,
+      creditCount,
+      creditAmount,
     }
   }, [players])
+
+  const entryFees = useMemo(() => {
+    const total = players.reduce((sum, player) => sum + Number(player.totalCost || 0), 0)
+    const sidePotTotal = sidePotSummaries.reduce((sum, pot) => sum + pot.count * Number(pot.fee || 0), 0)
+    return { total, brackets: total - sidePotTotal, sidePots: sidePotTotal }
+  }, [players, sidePotSummaries])
 
   // Wait for auth initialization
   if (!isAuthInitialized || isTournamentSetupLoading) {
@@ -664,6 +675,7 @@ export default function PlayersPage() {
         {getTournamentId() && (
           <EntriesSummary
             entryTotals={entryTotals}
+            entryFees={entryFees}
             orderedProgramSummaries={orderedProgramSummaries}
             sidePotSummaries={sidePotSummaries}
             paymentSummary={paymentSummary}

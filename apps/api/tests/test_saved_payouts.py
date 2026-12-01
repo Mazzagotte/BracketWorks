@@ -109,7 +109,7 @@ def _setup_tournament(client: TestClient, headers: dict, db_session) -> tuple[in
             "scratch_entry_count": 1, "handicap_entry_count": 1,
         })
         assert bowler.status_code == 200, bowler.text
-    generate = client.post(f"/api/v1/brackets/generate-multiple?tournament_id={tournament_id}&squad_id={squad_id}", headers=headers)
+    generate = client.post(f"/api/v1/brackets/generate-multiple?include_owing=true&tournament_id={tournament_id}&squad_id={squad_id}", headers=headers)
     assert generate.status_code == 200, generate.text
     players = db_session.query(models.TournamentPlayer).filter_by(tournament_id=tournament_id).all()
     for index, player in enumerate(players):
@@ -237,11 +237,11 @@ def test_brackets_cannot_change_while_scores_are_locked(api_client: TestClient, 
     assert api_client.post(f"/api/v1/scores/{tournament_id}/lock", headers=headers, json={}).status_code == 200
 
     # Loading existing brackets still works.
-    loaded = api_client.post(f"/api/v1/brackets/generate-multiple?tournament_id={tournament_id}&squad_id={squad_id}", headers=headers)
+    loaded = api_client.post(f"/api/v1/brackets/generate-multiple?include_owing=true&tournament_id={tournament_id}&squad_id={squad_id}", headers=headers)
     assert loaded.status_code == 200, loaded.text
 
     regenerate = api_client.post(
-        f"/api/v1/brackets/generate-multiple?tournament_id={tournament_id}&squad_id={squad_id}&force_regenerate=true", headers=headers,
+        f"/api/v1/brackets/generate-multiple?include_owing=true&tournament_id={tournament_id}&squad_id={squad_id}&force_regenerate=true", headers=headers,
     )
     match = api_client.post(
         f"/api/v1/brackets/update-match-score?tournament_id={tournament_id}&squad_id={squad_id}", headers=headers,
@@ -254,7 +254,7 @@ def test_brackets_cannot_change_while_scores_are_locked(api_client: TestClient, 
 
     assert api_client.post(f"/api/v1/scores/{tournament_id}/unlock", headers=headers, json={"reason": "Fix bracket"}).status_code == 200
     regenerate = api_client.post(
-        f"/api/v1/brackets/generate-multiple?tournament_id={tournament_id}&squad_id={squad_id}&force_regenerate=true", headers=headers,
+        f"/api/v1/brackets/generate-multiple?include_owing=true&tournament_id={tournament_id}&squad_id={squad_id}&force_regenerate=true", headers=headers,
     )
     assert regenerate.status_code == 200, regenerate.text
 

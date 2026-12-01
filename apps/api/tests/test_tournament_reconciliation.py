@@ -7,9 +7,10 @@ def test_final_review_reports_blockers(api_client, db_session, auth_identity):
     )
     db_session.add(tournament)
     db_session.flush()
+    db_session.add(models.TournamentBracketSettings(tournament_id=tournament.id, bracket_size=8, default_entry_fee=20))
     db_session.add(models.TournamentPlayer(
         tournament_id=tournament.id, user_id=auth_identity.user.id,
-        full_name="Needs Work", average=None, amount_paid=0,
+        full_name="Needs Work", average=None, amount_paid=0, scratch_entry_count=1,
     ))
     db_session.commit()
     response = api_client.get(
@@ -27,7 +28,8 @@ def test_private_results_warning_does_not_block_otherwise_ready_tournament(api_c
     tournament = models.Tournament(user_id=auth_identity.user.id, name="Private Final", squad_times="{}", is_public=False)
     db_session.add(tournament)
     db_session.flush()
-    player = models.TournamentPlayer(tournament_id=tournament.id, user_id=auth_identity.user.id, full_name="Ready Player", average=180, amount_paid=20)
+    db_session.add(models.TournamentBracketSettings(tournament_id=tournament.id, bracket_size=8, default_entry_fee=20))
+    player = models.TournamentPlayer(tournament_id=tournament.id, user_id=auth_identity.user.id, full_name="Ready Player", average=180, amount_paid=20, scratch_entry_count=1)
     db_session.add(player)
     db_session.flush()
     db_session.add(models.PlayerScore(tournament_id=tournament.id, player_id=player.id, squad_id=1, game1_scratch=200, game2_scratch=200, game3_scratch=200))

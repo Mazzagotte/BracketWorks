@@ -492,6 +492,7 @@ export default function TournamentDashboard() {
           squad_id?: number | null;
           amount_paid?: number;
           total_cost?: number;
+          total_due?: number;
           program_entry_counts?: Record<string, number> | null;
           side_pot_entries?: Record<string, boolean> | null;
         }>;
@@ -515,6 +516,7 @@ export default function TournamentDashboard() {
             totalCost: Number(bowler.total_cost ?? 0),
             programEntryCounts: bowler.program_entry_counts ?? {},
             sidePotCount: Object.values(bowler.side_pot_entries ?? {}).filter(Boolean).length,
+            totalDue: typeof bowler.total_due === 'number' ? bowler.total_due : undefined,
             squad: typeof bowler.squad_id === 'number'
               ? ({ id: bowler.squad_id, date: '', time: '' } as Squad)
               : undefined,
@@ -1047,7 +1049,8 @@ export default function TournamentDashboard() {
   const sidePotFee = Number(sidePots.entry_fee || 0);
   const sidePotPrize = Number(sidePots.prize_amount || 0);
   const playerFullCost = useCallback(
-    (player: Player) => Number(player.totalCost || 0) + Number(player.sidePotCount || 0) * sidePotFee,
+    // The server's total (brackets plus enabled side pots) when available.
+    (player: Player) => player.totalDue ?? (Number(player.totalCost || 0) + Number(player.sidePotCount || 0) * sidePotFee),
     [sidePotFee],
   );
   const savedSquadPayouts = useSquadPayoutTotals({

@@ -17,7 +17,12 @@ type PaymentSummary = {
   paidCount: number
   dueCount: number
   outstandingAmount: number
+  creditCount: number
+  creditAmount: number
 }
+
+const formatMoney = (amount: number) =>
+  `$${amount.toLocaleString(undefined, { minimumFractionDigits: 0, maximumFractionDigits: 2 })}`
 
 interface EntriesSummaryProps {
   entryTotals: {
@@ -28,6 +33,8 @@ interface EntriesSummaryProps {
   orderedProgramSummaries: ProgramSummary[]
   sidePotSummaries: SidePotSummary[]
   paymentSummary: PaymentSummary
+  /** What the squad's bowlers owe in total: bracket entries plus side pots. */
+  entryFees: { total: number; brackets: number; sidePots: number }
   entryFee: number
 }
 
@@ -37,7 +44,7 @@ export default function EntriesSummary({
   orderedProgramSummaries,
   sidePotSummaries,
   paymentSummary,
-  entryFee,
+  entryFees,
 }: EntriesSummaryProps) {
   return (
     <div className={styles.summary}>
@@ -45,14 +52,20 @@ export default function EntriesSummary({
         label="Entry totals"
         items={[
           { label: 'Total entries', value: String(entryTotals.totalEntries), detail: `${entryTotals.totalPlayers} players` },
-          { label: 'Entry revenue', value: `$${entryTotals.totalRevenue.toLocaleString()}`, detail: `${entryTotals.totalEntries} entries x $${Number(entryFee).toLocaleString()}` },
+          {
+            label: 'Entry fees',
+            value: formatMoney(entryFees.total),
+            detail: entryFees.sidePots > 0
+              ? `Brackets ${formatMoney(entryFees.brackets)} · side pots ${formatMoney(entryFees.sidePots)}`
+              : `${entryTotals.totalEntries} bracket ${entryTotals.totalEntries === 1 ? 'entry' : 'entries'}`,
+          },
           ...orderedProgramSummaries.map(program => ({
             id: program.key,
             label: getBracketProgramLabel(program as BracketProgramDefinition),
             value: String(program.totalEntries),
             detail: program.refunds > 0
-              ? `${program.expectedBrackets} brackets · ${program.refunds} overflow`
-              : `${program.expectedBrackets} brackets projected`,
+              ? `${program.expectedBrackets} ${program.expectedBrackets === 1 ? 'bracket' : 'brackets'} · ${program.refunds} overflow`
+              : `${program.expectedBrackets} ${program.expectedBrackets === 1 ? 'bracket' : 'brackets'} projected`,
           })),
           ...sidePotSummaries.map(pot => ({
             id: pot.key,
@@ -64,8 +77,11 @@ export default function EntriesSummary({
       />
       <p className={styles.paymentLine} aria-label="Payment status">
         <Badge tone="success">{paymentSummary.paidCount} paid</Badge>
-        <Badge tone={paymentSummary.dueCount > 0 ? 'warning' : 'neutral'}>{paymentSummary.dueCount} due</Badge>
-        <Badge tone={paymentSummary.outstandingAmount > 0 ? 'warning' : 'neutral'}>${paymentSummary.outstandingAmount.toLocaleString()} outstanding</Badge>
+        <Badge tone={paymentSummary.dueCount > 0 ? 'warning' : 'neutral'}>{paymentSummary.dueCount} owe</Badge>
+        <Badge tone={paymentSummary.outstandingAmount > 0 ? 'warning' : 'neutral'}>{formatMoney(paymentSummary.outstandingAmount)} outstanding</Badge>
+        {paymentSummary.creditCount > 0 ? (
+          <Badge tone="info">{paymentSummary.creditCount} {paymentSummary.creditCount === 1 ? 'credit' : 'credits'} · refund {formatMoney(paymentSummary.creditAmount)}</Badge>
+        ) : null}
       </p>
     </div>
   )

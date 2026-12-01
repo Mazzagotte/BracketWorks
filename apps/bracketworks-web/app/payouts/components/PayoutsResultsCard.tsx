@@ -11,6 +11,8 @@ type PayoutsResultsCardProps = {
   paidKeys: Set<string>
   expandedKeys: Set<string>
   sidePotByPlayer: SidePotByPlayer
+  /** Positive: what the bowler still owes. Negative: a credit to refund. */
+  balancesByPlayer: Record<string, number>
   onToggleExpanded: (key: string) => void
   onTogglePaid: (key: string) => void
   onClearSearch: () => void
@@ -26,6 +28,14 @@ function groupWinnings(winnings: AggregatedWinner['winnings']) {
   return Object.entries(grouped)
 }
 
+/**
+ * What to hand the bowler: winnings minus anything they still owe, plus any credit
+ * they are due back.
+ */
+export function netPayout(totalWon: number, balance: number): number {
+  return Math.max(0, Math.round((totalWon - balance) * 100) / 100)
+}
+
 /** Payout results as divider rows: place, bowler, amount, and one action (Mark paid). */
 export default function PayoutsResultsCard({
   displayedTotalPrizePool,
@@ -33,6 +43,7 @@ export default function PayoutsResultsCard({
   paidKeys,
   expandedKeys,
   sidePotByPlayer,
+  balancesByPlayer,
   onToggleExpanded,
   onTogglePaid,
   onClearSearch,
@@ -55,9 +66,13 @@ export default function PayoutsResultsCard({
             const isExpanded = expandedKeys.has(winnerKey)
             const sidePots = sidePotByPlayer[String(winner.player_id)] ?? []
             const detailsId = `payout-details-${winnerKey}`
+            const balance = Number(balancesByPlayer[String(winner.player_id)] ?? 0)
+            const amountToPay = netPayout(winner.total_won, balance)
             const meta = [
-              winner.winnings.length > 0 ? `${winner.winnings.length} bracket${winner.winnings.length !== 1 ? 's' : ''} won` : null,
+              winner.winnings.length > 0 ? `${winner.winnings.length} bracket${winner.winnings.length !== 1 ? 's' : ''} cashed` : null,
               ...sidePots.map(pot => pot.name),
+              balance > 0.009 ? `Won ${formatCurrency(winner.total_won)}, owes ${formatCurrency(balance)}` : null,
+              balance < -0.009 ? `Won ${formatCurrency(winner.total_won)} + ${formatCurrency(-balance)} credit` : null,
             ].filter(Boolean).join(' · ')
 
             return (
@@ -68,7 +83,7 @@ export default function PayoutsResultsCard({
                     <span className={styles.resultName}>{winner.player_name}</span>
                     <span className={styles.meta}>{meta}</span>
                   </div>
-                  <span className={styles.resultAmount}>{formatCurrency(winner.total_won)}</span>
+                  <span className={styles.resultAmount}>{formatCurrency(amountToPay)}</span>
                   <div className={styles.resultActions}>
                     <Button
                       size="sm"

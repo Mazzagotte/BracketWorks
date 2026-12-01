@@ -399,6 +399,9 @@ def build_saved_payout_view(db: Session, tournament: models.Tournament, squad_id
         "program_summaries": program_summaries,
         "winners_by_bracket": winners_by_bracket,
         "side_pots": calculate_side_pot_accounting(db, tournament_id, squad_id),
+        # Bowlers in this squad who still owe money (or have a credit). The Payouts page
+        # takes what a winner owes out of their winnings.
+        "balances_by_player": _nonzero_balances(db, tournament_id, squad_id),
         "validation": {
             "is_valid": True,
             "errors": [],
@@ -413,6 +416,16 @@ def build_saved_payout_view(db: Session, tournament: models.Tournament, squad_id
             "entry_fees": entry_fees,
             "house_percentage": summary.house_percentage or 0.0,
         },
+    }
+
+
+def _nonzero_balances(db: Session, tournament_id: int, squad_id: Optional[int]) -> Dict[str, float]:
+    from .bowler_balances import player_balances  # local import avoids a cycle through side_pots
+
+    return {
+        str(item.player_id): item.balance
+        for item in player_balances(db, tournament_id, squad_id)
+        if abs(item.balance) > 0.009
     }
 
 

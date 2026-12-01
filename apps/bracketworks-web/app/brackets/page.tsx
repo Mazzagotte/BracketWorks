@@ -38,6 +38,7 @@ import styles from './components/BracketsPage.module.css'
 
 // Lazy load heavy components for better initial load performance
 const BracketGenerationModal = lazy(() => import('../components/BracketGenerationModal'))
+const OwingBowlersModal = lazy(() => import('./components/OwingBowlersModal').then(mod => ({ default: mod.OwingBowlersModal })))
 const BracketShortfallModal = lazy(() => import('./components/BracketShortfallModal').then(mod => ({ default: mod.BracketShortfallModal })))
 const BracketTreeView = lazy(() => import('./components/BracketTreeView').then(mod => ({ default: mod.BracketTreeView })))
 
@@ -109,8 +110,12 @@ export default function BracketsPage() {
     isModalOpen,
     bracketGenerationPromise,
     pendingShortfalls,
+    pendingOwing,
     isCheckingShortfalls,
+    isApplyingOwingChoice,
     handleGenerateBrackets,
+    handleOwingConfirm,
+    handleOwingCancel,
     handleShortfallConfirm,
     handleShortfallCancel,
     handleModalClose,
@@ -241,6 +246,16 @@ export default function BracketsPage() {
 
   return (
     <ErrorBoundary>
+      {pendingOwing && (
+        <Suspense fallback={<div role="status">Loading bracket tools...</div>}>
+          <OwingBowlersModal
+            bowlers={pendingOwing}
+            busy={isApplyingOwingChoice}
+            onCancel={handleOwingCancel}
+            onConfirm={handleOwingConfirm}
+          />
+        </Suspense>
+      )}
       {pendingShortfalls && (
         <Suspense fallback={<div role="status">Loading bracket tools...</div>}>
           <BracketShortfallModal
