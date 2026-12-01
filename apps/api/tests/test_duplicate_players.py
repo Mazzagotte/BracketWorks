@@ -1,6 +1,7 @@
 from datetime import datetime, timezone
 
 from app.core import models
+from app.services.tournament_reconciliation import build_final_reconciliation
 
 
 def _seed_pair(api_client, headers):
@@ -118,3 +119,42 @@ def test_merge_preserves_entries_money_scores_and_downstream_records(api_client,
     assert winner.player_id == target_id and payout.player_id == target_id
     assert db_session.query(models.TournamentRestorePoint).filter_by(tournament_id=tournament['id'], trigger='players.merge').count() == 1
     assert db_session.query(models.TournamentAuditLog).filter_by(tournament_id=tournament['id'], event_type='players.merged').count() == 1
+
+
+def test_same_bowler_in_two_squads_is_not_a_duplicate(api_client, db_session, auth_identity):
+    headers = auth_identity.headers
+    tournament = api_client.post('/api/v1/tournaments', headers=headers, json={
+        'name': 'Two Squad Event', 'location': 'Center', 'start_date': '2026-08-22',
+        'end_date': '2026-08-22', 'squad_times': {'2026-08-22': ['10:00', '14:00']}, 'is_public': False,
+    }).json()
+    squads = [
+        api_client.post('/api/v1/squads/', headers=headers, json={
+            'tournament_id': tournament['id'], 'date': '2026-08-22', 'time': time,
+        }).json()
+        for time in ('10:00', '14:00')
+    ]
+
+    def add(squad_id, name):
+        response = api_client.post('/api/v1/bowlers', headers=headers, json={
+            'tournament_id': tournament['id'], 'squad_id': squad_id, 'full_name': name,
+            'usbc_number': '555-111', 'average': 190,
+        })
+        assert response.status_code == 200, response.text
+        return response.json()
+
+    # The same bowler (same name and USBC number) in both squads is allowed.
+    add(squads[0]['id'], 'Pat Jones')
+    add(squads[1]['id'], 'Pat Jones')
+    url = f"/api/v1/bowlers/duplicates/{tournament['id']}"
+    assert api_client.get(url, headers=headers).json()['count'] == 0
+    review = build_final_reconciliation(db_session, tournament['id'])
+    assert review['entries']['duplicates'] == 0
+    assert not any('duplicate' in error for error in review['blocking_errors'])
+
+    # Entered twice in the same squad is still flagged.
+    add(squads[1]['id'], 'pat  jones')
+    candidates = api_client.get(url, headers=headers).json()
+    assert candidates['count'] == 1
+    assert candidates['candidates'][0]['left']['squad_id'] == candidates['candidates'][0]['right']['squad_id']
+    assert candidates['candidates'][0]['can_merge'] is True
+    assert build_final_reconciliation(db_session, tournament['id'])['entries']['duplicates'] == 1

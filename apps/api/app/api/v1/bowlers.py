@@ -13,6 +13,7 @@ from ...core import models, schemas
 from ...core.handicap import calculate_handicap_pins
 from ...core.bracket_programs import normalize_bowler_bracket_entries, normalize_bracket_programs, normalize_division
 from ...services.bowler_balances import BalanceCalculator, balance_totals, player_balances
+from ...services.duplicate_players import find_duplicate_pairs, resolved_pairs
 from ...services.payouts import reset_payouts_if_needed
 from ...services.tournament_audit import record_tournament_event
 from ...services.tournament_access import require_tournament_permission
@@ -490,21 +491,13 @@ def _player_duplicate_payload(player: models.TournamentPlayer) -> dict:
 def list_duplicate_players(tournament_id: int, db: Session = Depends(get_db), current_user: models.User = Depends(get_current_user)):
     require_tournament_permission(db, tournament_id, current_user, "view")
     players = db.query(models.TournamentPlayer).filter_by(tournament_id=tournament_id).order_by(models.TournamentPlayer.id).all()
-    resolved = {_pair(row.left_player_id, row.right_player_id) for row in db.query(models.DuplicatePlayerResolution).filter_by(tournament_id=tournament_id).all()}
-    candidates = []
-    for index, left in enumerate(players):
-        for right in players[index + 1:]:
-            pair = _pair(left.id, right.id)
-            if pair in resolved:
-                continue
-            same_usbc = bool(left.usbc_number and right.usbc_number and left.usbc_number.strip().lower() == right.usbc_number.strip().lower())
-            same_name = " ".join(left.full_name.lower().split()) == " ".join(right.full_name.lower().split())
-            if not same_usbc and not same_name:
-                continue
-            candidates.append({
-                "pair_key": f"{pair[0]}:{pair[1]}", "reason": "Matching USBC number" if same_usbc else "Matching player name",
-                "can_merge": left.squad_id == right.squad_id, "left": _player_duplicate_payload(left), "right": _player_duplicate_payload(right),
-            })
+    candidates = [
+        {
+            "pair_key": f"{pair.left.id}:{pair.right.id}", "reason": pair.reason, "can_merge": True,
+            "left": _player_duplicate_payload(pair.left), "right": _player_duplicate_payload(pair.right),
+        }
+        for pair in find_duplicate_pairs(players, resolved_pairs(db, tournament_id))
+    ]
     return {"count": len(candidates), "candidates": candidates}
 
 
