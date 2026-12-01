@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session
 from ..core import models
 from ..core.money import money_decimal, money_float
 from .bowler_balances import balance_totals, player_balances
+from .duplicate_players import find_duplicate_pairs, resolved_pairs
 from .payout_records import get_entry_fees
 from .side_pots import calculate_side_pot_accounting
 
@@ -56,19 +57,8 @@ def build_final_reconciliation(db: Session, tournament_id: int) -> dict:
     balances = player_balances(db, tournament_id, players=players)
     money_owed = balance_totals(balances)
     unpaid_entries = money_owed["owing_count"]
-    resolved_pairs = {
-        tuple(sorted((row.left_player_id, row.right_player_id)))
-        for row in db.query(models.DuplicatePlayerResolution).filter_by(tournament_id=tournament_id).all()
-    }
-    duplicate_players = 0
-    for index, left in enumerate(players):
-        for right in players[index + 1:]:
-            if tuple(sorted((left.id, right.id))) in resolved_pairs:
-                continue
-            same_name = " ".join(left.full_name.lower().split()) == " ".join(right.full_name.lower().split())
-            same_usbc = bool(left.usbc_number and right.usbc_number and str(left.usbc_number).strip().lower() == str(right.usbc_number).strip().lower())
-            if same_name or same_usbc:
-                duplicate_players += 1
+    # Bowlers may enter more than one squad, so only same-squad matches count.
+    duplicate_players = len(find_duplicate_pairs(players, resolved_pairs(db, tournament_id)))
 
     snapshots = db.query(models.BracketSnapshot).filter(
         models.BracketSnapshot.tournament_id == tournament_id,
