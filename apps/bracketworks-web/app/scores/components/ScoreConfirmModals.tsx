@@ -7,6 +7,8 @@ import styles from './ScoreModals.module.css'
 interface CalcPayoutsModalProps {
   open: boolean
   missingScoreNames: string[]
+  /** Confirmed scores of 0, shown as a last check. Does not block. */
+  zeroScoreLines?: string[]
   playerCount: number
   onClose: () => void
   onProceed: () => void
@@ -19,11 +21,24 @@ interface CalcPayoutsModalProps {
 export function CalcPayoutsModal({
   open,
   missingScoreNames,
+  zeroScoreLines = [],
   playerCount,
   onClose,
   onProceed,
 }: CalcPayoutsModalProps) {
   const hasMissing = missingScoreNames.length > 0
+  const zeroList = zeroScoreLines.length > 0 ? (
+    <div className={styles.body}>
+      <p className={styles.text}>
+        {zeroScoreLines.length === 1 ? 'This confirmed score of 0 is' : `These ${zeroScoreLines.length} confirmed scores of 0 are`} included:
+      </p>
+      <ul className={styles.nameList}>
+        {zeroScoreLines.map((line, index) => (
+          <li key={`${line}-${index}`} className={styles.nameRow}>{line}</li>
+        ))}
+      </ul>
+    </div>
+  ) : null
 
   if (hasMissing) {
     return (
@@ -62,7 +77,9 @@ export function CalcPayoutsModal({
           <Button variant="primary" onClick={onProceed}>Confirm and calculate payouts</Button>
         </>
       )}
-    />
+    >
+      {zeroList}
+    </Modal>
   )
 }
 
@@ -193,6 +210,80 @@ export function ScoreCorrectionModal({ request, onCancel, onConfirm }: ScoreCorr
           />
         </div>
       ) : null}
+    </Modal>
+  )
+}
+
+interface ZeroScoreModalProps {
+  request: { playerName: string; field: string } | null
+  onChange: () => void
+  onConfirm: () => void
+}
+
+/** Shown when a scorer enters 0. The 0 is saved only after Confirm 0. */
+export function ZeroScoreModal({ request, onChange, onConfirm }: ZeroScoreModalProps) {
+  const gameNumber = request?.field.match(/^game([123])_scratch$/)?.[1] || ''
+
+  return (
+    <Modal
+      open={request !== null}
+      onClose={onChange}
+      role="alertdialog"
+      size="sm"
+      title="Confirm a score of 0"
+      footer={(
+        <>
+          <Button variant="secondary" onClick={onChange}>Change</Button>
+          <Button variant="primary" onClick={onConfirm}>Confirm 0</Button>
+        </>
+      )}
+    >
+      {request ? (
+        <p className={styles.text}>
+          Game {gameNumber} for <strong>{request.playerName}</strong> is 0. Is that correct? Confirmed zeros are
+          recorded in the tournament activity.
+        </p>
+      ) : null}
+    </Modal>
+  )
+}
+
+export interface ImportZeroScore {
+  playerName: string
+  gameNumber: number
+}
+
+interface ImportZeroScoresModalProps {
+  zeros: ImportZeroScore[] | null
+  onCancel: () => void
+  onConfirm: () => void
+}
+
+/** Shown before an Excel import saves when the file contains scores of 0. */
+export function ImportZeroScoresModal({ zeros, onCancel, onConfirm }: ImportZeroScoresModalProps) {
+  const count = zeros?.length ?? 0
+
+  return (
+    <Modal
+      open={zeros !== null}
+      onClose={onCancel}
+      role="alertdialog"
+      title="Confirm zero scores"
+      description={`This file has ${count === 1 ? '1 score' : `${count} scores`} of 0. Confirm they are correct to import them. Nothing is saved until you confirm.`}
+      footer={(
+        <>
+          <Button variant="secondary" onClick={onCancel}>Cancel import</Button>
+          <Button variant="primary" onClick={onConfirm}>Confirm and import</Button>
+        </>
+      )}
+    >
+      <ul className={styles.nameList}>
+        {(zeros ?? []).map((zero, index) => (
+          <li key={`${zero.playerName}-${zero.gameNumber}-${index}`} className={styles.nameRow}>
+            {zero.playerName}, game {zero.gameNumber}
+          </li>
+        ))}
+      </ul>
     </Modal>
   )
 }

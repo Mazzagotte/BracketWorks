@@ -38,6 +38,18 @@
   border-color: var(--color-danger);
 }
 
+.scoreError {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-1);
+  max-width: var(--space-32);
+  margin-top: var(--space-1);
+  margin-left: auto;
+  font: var(--type-body-small);
+  color: var(--color-danger);
+  text-align: left;
+}
+
 .scoreInput:disabled {
   opacity: 0.5;
   cursor: not-allowed;

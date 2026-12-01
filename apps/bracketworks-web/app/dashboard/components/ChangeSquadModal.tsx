@@ -60,7 +60,7 @@ export function ChangeSquadModal({
                   <span className={styles.rowTitle}>
                     {[dateLabel, timeLabel].filter(Boolean).join(' · ') || `Squad ${squad.id}`}
                   </span>
-                  <span className={styles.meta}>{entries} {entries === 1 ? 'entry' : 'entries'}</span>
+                  <span className={styles.meta}>{entries} {entries === 1 ? 'player' : 'players'}</span>
                 </span>
                 {isSelected ? <Badge tone="neutral">Current</Badge> : null}
               </button>

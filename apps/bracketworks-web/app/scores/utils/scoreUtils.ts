@@ -58,6 +58,8 @@ export type ParsedScoreRow = {
   game1_scratch?: number
   game2_scratch?: number
   game3_scratch?: number
+  /** Games whose cell had a value that is not a whole number from 0 to 300. */
+  invalidGames: number[]
 }
 
 export async function parseScoresExcelFile(file: File): Promise<ParsedScoreRow[]> {
@@ -96,13 +98,20 @@ export async function parseScoresExcelFile(file: File): Promise<ParsedScoreRow[]
       lastName = lastName || parts.slice(1).join(' ')
     }
 
+    const rawGames = [normalized.game1scratch, normalized.game2scratch, normalized.game3scratch]
+    const games = rawGames.map(parseScoreNumber)
+    const invalidGames = rawGames.flatMap((raw, index) =>
+      games[index] === undefined && raw !== undefined && raw !== null && String(raw).trim() !== '' ? [index + 1] : []
+    )
+
     return {
       playerId: parsePlayerId(normalized.playerid || normalized.id || normalized.bowlerid),
       firstName,
       lastName,
-      game1_scratch: parseScoreNumber(normalized.game1scratch),
-      game2_scratch: parseScoreNumber(normalized.game2scratch),
-      game3_scratch: parseScoreNumber(normalized.game3scratch),
+      game1_scratch: games[0],
+      game2_scratch: games[1],
+      game3_scratch: games[2],
+      invalidGames,
     }
   })
 }
@@ -119,10 +128,8 @@ export function parseScoreNumber(value: unknown): number | undefined {
   const raw = String(value).trim()
   if (raw === '') return undefined
   const parsed = Number(raw)
-  if (!Number.isFinite(parsed)) return undefined
-  const rounded = Math.round(parsed)
-  if (rounded < 0 || rounded > 300) return undefined
-  return rounded
+  if (!Number.isInteger(parsed) || parsed < 0 || parsed > 300) return undefined
+  return parsed
 }
 
 export function parsePlayerId(value: unknown): number | undefined {
@@ -167,11 +174,29 @@ export function calculateDisplayTotal(player: Player): string | number {
 
 // ─── Validation helpers ───────────────────────────────────────────────────────
 
+export const SCORE_RANGE_MESSAGE = 'Enter a whole number from 0 to 300. Not saved.'
+
 export function validateScore(score: number | undefined): ScoreValidation {
   if (score === undefined || score === null) return { isValid: true, message: '' }
+  if (!Number.isInteger(score)) return { isValid: false, message: 'Score must be a whole number' }
   if (score < 0) return { isValid: false, message: 'Score cannot be negative' }
   if (score > 300) return { isValid: false, message: 'Score cannot exceed 300' }
   return { isValid: true, message: '' }
+}
+
+export type ScoreDraft =
+  | { kind: 'blank' }
+  | { kind: 'score'; value: number }
+  | { kind: 'invalid'; message: string }
+
+/** Reads what the scorer typed in a score cell. Never clips a bad value into range. */
+export function parseScoreDraft(raw: string): ScoreDraft {
+  const trimmed = raw.trim()
+  if (trimmed === '') return { kind: 'blank' }
+  if (!/^\d+$/.test(trimmed)) return { kind: 'invalid', message: SCORE_RANGE_MESSAGE }
+  const value = Number(trimmed)
+  if (value > 300) return { kind: 'invalid', message: SCORE_RANGE_MESSAGE }
+  return { kind: 'score', value }
 }
 
 export function getScoreInputClass(score: number | undefined): string {

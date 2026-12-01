@@ -7,6 +7,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from app.api.router import api_router
 from app.core.config import settings
+from app.core.utc import install_utc_json_encoder
 from app.middleware import (
     create_legal_disclosure_gate,
     create_rate_limit_middleware,
@@ -43,6 +44,8 @@ async def lifespan(_app: FastAPI):
     finally:
         cleanup_task.cancel()
         await asyncio.gather(cleanup_task, return_exceptions=True)
+
+install_utc_json_encoder()
 
 app = FastAPI(title="BracketWorks API", version=BACKEND_VERSION, redirect_slashes=False, lifespan=lifespan)
 

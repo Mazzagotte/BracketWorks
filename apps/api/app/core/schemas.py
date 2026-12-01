@@ -9,6 +9,7 @@ from pydantic import (
 )
 from datetime import datetime
 from typing import Any, Dict, List, Literal, Optional
+from app.core.utc import UTCDateTime
 
 
 class BracketProgramDefinition(BaseModel):
@@ -117,8 +118,8 @@ class LegalDisclosureStatus(BaseModel):
     effective_date: str
     body: List[str]
     acknowledgment: str
-    accepted_at: Optional[datetime] = None
-    next_required_at: Optional[datetime] = None
+    accepted_at: Optional[UTCDateTime] = None
+    next_required_at: Optional[UTCDateTime] = None
 
 
 class ChangelogSection(BaseModel):
@@ -154,11 +155,11 @@ class SessionRevokeResponse(BaseModel):
 
 class SessionInfo(BaseModel):
     session_id: str
-    issued_at: datetime
-    last_seen_at: datetime
-    expires_at: datetime
+    issued_at: UTCDateTime
+    last_seen_at: UTCDateTime
+    expires_at: UTCDateTime
     is_revoked: bool
-    revoked_at: Optional[datetime] = None
+    revoked_at: Optional[UTCDateTime] = None
     device_nickname: Optional[str] = None
     region_hint: Optional[str] = None
     risk_score: float = 0.0
@@ -231,7 +232,7 @@ class UserOut(BaseModel):
     organization: Optional[str] = None
     is_admin: bool
     email_verified: bool = False
-    email_verified_at: Optional[datetime] = None
+    email_verified_at: Optional[UTCDateTime] = None
     dev_notice_version_accepted: Optional[str] = None
 
 
@@ -381,9 +382,9 @@ class BowlerProfile(BowlerProfileBase):
     user_id: int
     average: int | None
     is_active: bool
-    archived_at: datetime | None
-    created_at: datetime
-    updated_at: datetime
+    archived_at: UTCDateTime | None
+    created_at: UTCDateTime
+    updated_at: UTCDateTime
 
 
 class TournamentBase(BaseModel):
@@ -418,8 +419,8 @@ class Tournament(TournamentBase):
     brackets_configured: Optional[bool] = None
     lifecycle_status: str = "setup"
     scores_locked: bool = False
-    archived_at: Optional[datetime] = None
-    finalized_at: Optional[datetime] = None
+    archived_at: Optional[UTCDateTime] = None
+    finalized_at: Optional[UTCDateTime] = None
     finalized_by_user_id: Optional[int] = None
 
 
@@ -437,7 +438,7 @@ class TournamentAuditEntry(BaseModel):
     reason: Optional[str] = None
     entity_type: Optional[str] = None
     entity_id: Optional[str] = None
-    created_at: datetime
+    created_at: UTCDateTime
 
 
 class TcVenueBase(BaseModel):
@@ -464,8 +465,8 @@ class TcVenue(TcVenueBase):
     model_config = ConfigDict(from_attributes=True)
 
     id: int
-    created_at: datetime
-    updated_at: datetime
+    created_at: UTCDateTime
+    updated_at: UTCDateTime
 
 
 class TcVenueSearchResult(BaseModel):
@@ -486,8 +487,8 @@ class TournamentSetupState(BaseModel):
     user_id: int
     payload: Dict[str, Any]
     is_published: bool
-    created_at: datetime
-    updated_at: datetime
+    created_at: UTCDateTime
+    updated_at: UTCDateTime
 
 
 class TournamentSetupStateSummary(BaseModel):
@@ -498,12 +499,12 @@ class TournamentSetupStateSummary(BaseModel):
     tournament_end_date: str | None = None
     is_published: bool
     visibility: str | None = None
-    registration_opens_at: datetime | None = None
-    registration_closes_at: datetime | None = None
+    registration_opens_at: UTCDateTime | None = None
+    registration_closes_at: UTCDateTime | None = None
     spots_total: int | None = None
     spots_filled: int = 0
-    created_at: datetime
-    updated_at: datetime
+    created_at: UTCDateTime
+    updated_at: UTCDateTime
 
 
 class TournamentBracketSettingsBase(BaseModel):

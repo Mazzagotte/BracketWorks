@@ -12,6 +12,7 @@ function buildArgs(overrides: Partial<Parameters<typeof useBracketGenerationFlow
   const generateTournamentBrackets = vi.fn().mockResolvedValue(mockPreview)
   const addToast = vi.fn()
   const reloadAfterGeneration = vi.fn()
+  const fetchShortfalls = vi.fn().mockResolvedValue([])
 
   return {
     selectedTournament: tournament,
@@ -19,6 +20,7 @@ function buildArgs(overrides: Partial<Parameters<typeof useBracketGenerationFlow
     generateTournamentBrackets,
     addToast,
     reloadAfterGeneration,
+    fetchShortfalls,
     ...overrides,
   }
 }
@@ -137,5 +139,54 @@ describe('useBracketGenerationFlow', () => {
     expect(result.current.isModalOpen).toBe(false)
     expect(result.current.bracketGenerationPromise).toBeNull()
     expect(args.reloadAfterGeneration).not.toHaveBeenCalled()
+  })
+
+  it('asks before generating when a program is short, then passes the choice', async () => {
+    const shortfall = {
+      key: 'scratch', name: 'Scratch', entries: 7, short_by: 1,
+      without_byes: { brackets: 0, byes: 0, refunds: 7 },
+      with_byes: { brackets: 1, byes: 1, refunds: 0 },
+    }
+    const args = buildArgs({ fetchShortfalls: vi.fn().mockResolvedValue([shortfall]) })
+    const { result } = renderHook(() => useBracketGenerationFlow(args))
+
+    await act(async () => {
+      result.current.handleGenerateBrackets()
+    })
+
+    expect(result.current.pendingShortfalls).toEqual([shortfall])
+    expect(args.generateTournamentBrackets).not.toHaveBeenCalled()
+
+    await act(async () => {
+      result.current.handleShortfallConfirm({ useByes: ['scratch'] })
+    })
+
+    expect(result.current.pendingShortfalls).toBeNull()
+    expect(args.generateTournamentBrackets).toHaveBeenCalledWith(1, 7, 8, true, true, 'experimental', { useByes: ['scratch'] })
+
+    // Regenerate from the results dialog reuses the same answer.
+    await act(async () => {
+      result.current.handleRegenerate()
+    })
+    expect(args.generateTournamentBrackets).toHaveBeenLastCalledWith(1, 7, 8, true, true, 'experimental', { useByes: ['scratch'] })
+  })
+
+  it('cancelling the shortfall popup generates nothing', async () => {
+    const shortfall = {
+      key: 'scratch', name: 'Scratch', entries: 6, short_by: 2,
+      without_byes: { brackets: 0, byes: 0, refunds: 6 }, with_byes: null,
+    }
+    const args = buildArgs({ fetchShortfalls: vi.fn().mockResolvedValue([shortfall]) })
+    const { result } = renderHook(() => useBracketGenerationFlow(args))
+
+    await act(async () => {
+      result.current.handleGenerateBrackets()
+    })
+    act(() => {
+      result.current.handleShortfallCancel()
+    })
+
+    expect(result.current.pendingShortfalls).toBeNull()
+    expect(args.generateTournamentBrackets).not.toHaveBeenCalled()
   })
 })

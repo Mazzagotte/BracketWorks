@@ -31,6 +31,7 @@ const visibleActivityEventTypes = new Set([
   'scores.locked',
   'score.changed',
   'score.deleted',
+  'score.zero_confirmed',
   'payouts.calculated',
   'payouts.reopened',
   'payouts.adjusted',
@@ -53,6 +54,8 @@ const getActivityText = (entry: TournamentActivityEntry): { title: string; detai
       return { title: 'A score was entered', detail: 'A bowler score was saved for this tournament.' };
     case 'score.deleted':
       return { title: 'A score was deleted', detail: 'A saved bowler score was removed.' };
+    case 'score.zero_confirmed':
+      return { title: 'A score of 0 was confirmed', detail: entry.summary || 'A game score of 0 was confirmed and saved.' };
     case 'payouts.calculated':
       return { title: 'Payouts were calculated', detail: 'The payout sheet was generated from the current tournament results.' };
     case 'payouts.reopened':
@@ -124,6 +127,20 @@ type EntrySummary = {
   totalRevenue: number;
 };
 
+/** Money for the squad the dashboard is showing. */
+export type SquadMoney = {
+  /** Paid by this squad's bowlers. */
+  collected: number;
+  /** Balances still owed by this squad's bowlers. */
+  outstanding: number;
+  /** Bracket and side pot entries at their fees. */
+  expectedRevenue: number;
+  house: number;
+  prizeFund: number;
+  /** True when house and prize fund come from calculated payouts (matches the Payouts page). */
+  isCalculated: boolean;
+};
+
 type DashboardAction = {
   key: string;
   label: string;
@@ -154,9 +171,7 @@ type DashboardBoardProps = {
   optionalProgramsSummary: string;
   enabledSidePotsCount: number;
   formatUsd: (amount: number) => string;
-  tournamentProjectedPayout: number;
-  grossCollected: number;
-  houseRetained: number;
+  squadMoney: SquadMoney;
   orderedStatsProgramSummaries: ProgramSummary[];
   continueTournamentActions: DashboardAction[];
   manageSetupActions: DashboardAction[];
@@ -183,9 +198,7 @@ export function DashboardBoard({
   optionalProgramsSummary,
   enabledSidePotsCount,
   formatUsd,
-  tournamentProjectedPayout,
-  grossCollected,
-  houseRetained,
+  squadMoney,
   orderedStatsProgramSummaries,
   continueTournamentActions,
   manageSetupActions,
@@ -199,6 +212,8 @@ export function DashboardBoard({
   activityLoading,
 }: DashboardBoardProps) {
   const ContinueActionIcon = dashboardActionIcons[contextPrimaryAction.key] ?? ArrowRight;
+  const squadName = activeSquad ? `${squadTimeLabel || activeSquad.time} squad` : 'All squads';
+  const prizeFundLabel = squadMoney.isCalculated ? 'Prize fund' : 'Projected prize fund';
   const visibleActivityEntries = activityEntries.filter(entry => visibleActivityEventTypes.has(entry.event_type));
   const lifecycle = (tournament.archived_at ? 'archived' : tournament.lifecycle_status || 'setup').replaceAll('_', ' ');
   const lifecycleTone = tournament.archived_at ? 'neutral' : lifecycle === 'complete' || lifecycle === 'completed' ? 'success' : lifecycle === 'in progress' ? 'info' : 'neutral';
@@ -228,9 +243,9 @@ export function DashboardBoard({
         badge={<Badge tone={lifecycleTone}>{capitalizeFirstLetter(lifecycle)}</Badge>}
         description={[
           tournamentDateLabel,
-          squadTimeLabel || (activeSquad ? activeSquad.time : 'Squad time pending'),
-          `${loadedEntries} players`,
-          `${statsEntrySummary.totalEntries} entries`,
+          squadName,
+          `${loadedEntries} ${loadedEntries === 1 ? 'player' : 'players'}`,
+          `${statsEntrySummary.totalEntries} ${statsEntrySummary.totalEntries === 1 ? 'entry' : 'entries'}`,
         ].join(' · ')}
       />
 
@@ -253,12 +268,12 @@ export function DashboardBoard({
       </ol>
 
       <StatGroup
-        label="Tournament totals"
+        label={`${squadName} totals`}
         items={[
           { label: 'Players', value: String(loadedEntries) },
-          { label: 'Total entries', value: String(statsEntrySummary.totalEntries) },
-          { label: 'Expected revenue', value: formatUsd(statsEntrySummary.totalRevenue) },
-          { label: 'Prize fund', value: formatUsd(tournamentProjectedPayout) },
+          { label: 'Entries', value: String(statsEntrySummary.totalEntries) },
+          { label: 'Collected', value: formatUsd(squadMoney.collected) },
+          { label: prizeFundLabel, value: formatUsd(squadMoney.prizeFund) },
         ]}
       />
 
@@ -285,11 +300,18 @@ export function DashboardBoard({
               </Card>
 
               <Card aria-label="Financial summary">
-                <CardHeader title="Financial summary" />
+                <CardHeader
+                  title="Financial summary"
+                  description={`${squadName} · ${squadMoney.isCalculated ? 'From calculated payouts' : 'Projected until payouts are calculated'}`}
+                />
                 <dl className={styles.rows}>
-                  <div><dt>Gross collected</dt><dd>{formatUsd(grossCollected)}</dd></div>
-                  <div><dt>House fee</dt><dd>-{formatUsd(houseRetained)}</dd></div>
-                  <div className={styles.totalRow}><dt>Available prize pool</dt><dd>{formatUsd(tournamentProjectedPayout)}</dd></div>
+                  <div><dt>Entry fees due</dt><dd>{formatUsd(squadMoney.expectedRevenue)}</dd></div>
+                  <div><dt>Collected</dt><dd>{formatUsd(squadMoney.collected)}</dd></div>
+                  {squadMoney.outstanding > 0 ? (
+                    <div><dt>Still owed</dt><dd>{formatUsd(squadMoney.outstanding)}</dd></div>
+                  ) : null}
+                  <div><dt>{squadMoney.isCalculated ? 'House' : 'Projected house'}</dt><dd>{formatUsd(squadMoney.house)}</dd></div>
+                  <div className={styles.totalRow}><dt>{prizeFundLabel}</dt><dd>{formatUsd(squadMoney.prizeFund)}</dd></div>
                 </dl>
                 <CardDivider />
                 <h3 className={styles.subsectionTitle}>Payout split</h3>

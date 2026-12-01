@@ -55,3 +55,25 @@ def test_activity_limit_is_enforced(api_client, auth_identity, db_session):
     )
     assert response.status_code == 200
     assert len(response.json()) == 2
+
+
+def test_activity_times_are_marked_utc(api_client, auth_identity):
+    # Stored timestamps are naive UTC; without a marker the browser read them as local time.
+    tournament = _create_tournament(api_client, auth_identity.headers)
+    response = api_client.get(
+        f"/api/v1/tournament-activity/{tournament['id']}", headers=auth_identity.headers
+    )
+    assert response.status_code == 200
+    created_at = response.json()[0]["created_at"]
+    assert created_at.endswith("+00:00"), created_at
+
+
+def test_utc_isoformat_marks_naive_and_keeps_aware_offsets():
+    from datetime import datetime, timedelta, timezone
+
+    from app.core.utc import utc_isoformat
+
+    assert utc_isoformat(datetime(2026, 12, 1, 15, 28)) == "2026-12-01T15:28:00+00:00"
+    denver = timezone(timedelta(hours=-7))
+    assert utc_isoformat(datetime(2026, 12, 1, 8, 28, tzinfo=denver)) == "2026-12-01T08:28:00-07:00"
+    assert utc_isoformat(None) is None

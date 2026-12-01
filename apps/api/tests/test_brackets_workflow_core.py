@@ -200,7 +200,7 @@ def test_generation_rejects_one_short_field_when_byes_disabled(api_client: TestC
 
     response = _generate(api_client, auth_identity.headers, tournament["id"], squad["id"])
     assert response.status_code == 400
-    assert "Enable allow_byes" in response.json()["detail"]
+    assert "one short of bracket size 8" in response.json()["detail"]
 
 
 def test_generation_requires_tournament_access(
@@ -221,3 +221,70 @@ def test_generation_requires_tournament_access(
 
     response = _generate(api_client, outsider_headers, tournament["id"], squad["id"])
     assert response.status_code == 403
+
+
+def test_shortfall_plan_respects_one_bye_per_bracket():
+    from app.api.v1.brackets import bracket_shortfall_plan
+
+    assert bracket_shortfall_plan(7, 8) == {
+        "entries": 7, "short_by": 1,
+        "without_byes": {"brackets": 0, "byes": 0, "refunds": 7},
+        "with_byes": {"brackets": 1, "byes": 1, "refunds": 0},
+    }
+    # Two short with only one bracket's worth: one bye per bracket can't cover it.
+    six = bracket_shortfall_plan(6, 8)
+    assert six["short_by"] == 2 and six["with_byes"] is None
+    # Two short across three brackets: 8 + 7 + 7.
+    assert bracket_shortfall_plan(22, 8)["with_byes"] == {"brackets": 3, "byes": 2, "refunds": 0}
+    assert bracket_shortfall_plan(16, 8)["short_by"] == 0
+
+
+def test_shortfalls_endpoint_lists_programs_one_or_two_short(api_client: TestClient, auth_identity):
+    tournament = _create_tournament(api_client, auth_identity.headers, name="Shortfall")
+    squad = _create_squad(api_client, auth_identity.headers, tournament["id"])
+    _configure_brackets(api_client, auth_identity.headers, tournament["id"], allow_byes=False)
+    _create_bowlers(api_client, auth_identity.headers, tournament["id"], squad["id"], 7)
+
+    response = api_client.get(
+        f"/api/v1/brackets/shortfalls/{tournament['id']}?squad_id={squad['id']}",
+        headers=auth_identity.headers,
+    )
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["bracket_size"] == 8
+    assert {item["key"] for item in body["shortfalls"]} == {"scratch", "handicap"}
+    assert all(item["short_by"] == 1 for item in body["shortfalls"])
+
+
+def test_generation_with_refund_choice_refunds_short_program(api_client: TestClient, auth_identity):
+    tournament = _create_tournament(api_client, auth_identity.headers, name="Refund choice")
+    squad = _create_squad(api_client, auth_identity.headers, tournament["id"])
+    _configure_brackets(api_client, auth_identity.headers, tournament["id"], allow_byes=False)
+    _create_bowlers(api_client, auth_identity.headers, tournament["id"], squad["id"], 7)
+
+    response = api_client.post(
+        f"/api/v1/brackets/generate-multiple?tournament_id={tournament['id']}&squad_id={squad['id']}"
+        "&confirm_shortfall=true&use_byes=handicap",
+        headers=auth_identity.headers,
+    )
+    assert response.status_code == 200, response.text
+    groups = {group["key"]: group for group in response.json()["bracket_groups"]}
+    assert len(groups["scratch"]["brackets"]) == 0
+    assert groups["scratch"]["refund_entries"] == 7
+    assert len(groups["handicap"]["brackets"]) == 1
+    assert groups["handicap"]["refund_entries"] == 0
+    assert groups["handicap"]["allow_byes"] is True
+
+
+def test_async_job_reports_request_errors_to_the_user():
+    from fastapi import HTTPException
+    from app.core.async_jobs import AsyncJobStore
+
+    store = AsyncJobStore()
+    job = store.create("brackets.generate", owner_user_id=1)
+
+    def refuse():
+        raise HTTPException(status_code=400, detail="Scratch: 7 entries is one short of bracket size 8.")
+
+    store.run(job.job_id, refuse)
+    assert store.get(job.job_id).error == "Scratch: 7 entries is one short of bracket size 8."

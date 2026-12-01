@@ -3,6 +3,7 @@ import logging
 from datetime import timezone
 
 from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, HTTPException, Query, Response, UploadFile
+from app.core.utc import utc_isoformat
 from pydantic import BaseModel
 from sqlalchemy import func, or_
 from sqlalchemy.exc import IntegrityError
@@ -464,7 +465,7 @@ def _serialize_document(document: models.TcTournamentDocument) -> dict:
         "file_name": document.file_name,
         "mime_type": document.mime_type,
         "file_size": document.file_size,
-        "uploaded_at": document.uploaded_at.isoformat(),
+        "uploaded_at": utc_isoformat(document.uploaded_at),
     }
 
 
@@ -667,7 +668,7 @@ def list_tournament_registrations(
                 "contact_email": registration.contact_email,
                 "contact_phone": registration.contact_phone,
                 "notes": registration.notes,
-                "submitted_at": registration.submitted_at.isoformat() if registration.submitted_at else None,
+                "submitted_at": utc_isoformat(registration.submitted_at),
                 "subtotal_cents": registration.subtotal_cents,
                 "fees_cents": registration.fees_cents,
                 "total_cents": registration.total_cents,
@@ -762,7 +763,7 @@ def list_tournament_entries(
                 "squad_name_snapshot": entry.squad_name_snapshot,
                 "status": entry.status,
                 "entry_fee_cents": entry.entry_fee_cents,
-                "created_at": entry.created_at.isoformat() if entry.created_at else None,
+                "created_at": utc_isoformat(entry.created_at),
             }
             for entry in entries
         ],

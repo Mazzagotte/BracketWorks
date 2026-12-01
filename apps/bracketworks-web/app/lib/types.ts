@@ -61,6 +61,8 @@ export interface Player {
   division?: string;
   totalCost?: number;
   amountPaid?: number;
+  /** Side pots entered (dashboard summary). */
+  sidePotCount?: number;
   programEntryCounts?: Record<string, number>;
   squad?: Squad;
   player_id?: number;
@@ -177,13 +179,16 @@ export interface BracketSettings {
 
 // Score related types
 export interface PendingScoreSave {
+  /** One game per save; a blank game is null. */
   data: {
     player_id: number;
     tournament_id: number;
     squad_id: number;
-    game1_scratch: number;
-    game2_scratch: number;
-    game3_scratch: number;
+    game1_scratch?: number | null;
+    game2_scratch?: number | null;
+    game3_scratch?: number | null;
+    correction_reason?: string;
+    zero_confirmed?: boolean;
   };
 }
 

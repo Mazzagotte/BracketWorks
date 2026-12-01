@@ -86,6 +86,8 @@ class ScoreCreate(BaseModel):
     game2_scratch: Optional[int] = None
     game3_scratch: Optional[int] = None
     correction_reason: Optional[str] = Field(default=None, max_length=1000)
+    # A score of 0 is accepted only when the scorer confirmed it.
+    zero_confirmed: bool = False
     # Note: game totals are calculated automatically by backend (scratch + handicap)
 
     @field_validator("game1_scratch", "game2_scratch", "game3_scratch")
@@ -100,6 +102,8 @@ class ScoreUpdate(BaseModel):
     game2_scratch: Optional[int] = None
     game3_scratch: Optional[int] = None
     correction_reason: Optional[str] = Field(default=None, max_length=1000)
+    # A score of 0 is accepted only when the scorer confirmed it.
+    zero_confirmed: bool = False
     # Note: game totals are calculated automatically by backend (scratch + handicap)
 
     @field_validator("game1_scratch", "game2_scratch", "game3_scratch")
@@ -143,6 +147,41 @@ def _scratch_changes(
         if old_value != new_value and (include_blank_values or old_value is not None):
             changes.append((field, old_value, new_value))
     return changes
+
+
+ZERO_SCORE_UNCONFIRMED_DETAIL = "A score of 0 must be confirmed before it can be saved"
+
+
+def _new_zero_games(previous_score: PlayerScore | None, score_data: ScoreCreate | ScoreUpdate) -> list[int]:
+    """Games set to 0 by this request that were not already 0."""
+    games = []
+    for game_number in (1, 2, 3):
+        field = f"game{game_number}_scratch"
+        if field not in score_data.model_fields_set or getattr(score_data, field) != 0:
+            continue
+        if previous_score is not None and getattr(previous_score, field) == 0:
+            continue
+        games.append(game_number)
+    return games
+
+
+def _require_zero_confirmation(zero_games: list[int], score_data: ScoreCreate | ScoreUpdate) -> None:
+    if zero_games and not score_data.zero_confirmed:
+        raise HTTPException(status_code=422, detail=ZERO_SCORE_UNCONFIRMED_DETAIL)
+
+
+def _record_zero_confirmations(db: Session, *, zero_games: list[int], score: PlayerScore, player: TournamentPlayer, user) -> None:
+    for game_number in zero_games:
+        record_tournament_event(
+            db,
+            tournament_id=score.tournament_id,
+            event_type="score.zero_confirmed",
+            user=user,
+            summary=f"Confirmed a score of 0 for {player.full_name}, game {game_number}",
+            after_values={"player_id": player.id, "squad_id": score.squad_id, f"game{game_number}_scratch": 0},
+            entity_type="score",
+            entity_id=score.id,
+        )
 
 
 def _require_correction_reason(changes: list[tuple[str, int | None, int | None]], reason: str | None) -> str | None:
@@ -305,7 +344,7 @@ def create_or_update_score(
         logger.info(f"Calculating handicap for player {player.full_name} (avg={player.average}): {handicap}")
 
         # Build score dictionary with calculated totals
-        score_dict = score_data.model_dump(exclude_unset=True, exclude={"correction_reason"})
+        score_dict = score_data.model_dump(exclude_unset=True, exclude={"correction_reason", "zero_confirmed"})
         score_dict.update(calculate_game_totals(score_data, handicap))
 
         previous_score = (
@@ -317,6 +356,8 @@ def create_or_update_score(
             )
             .first()
         )
+        zero_games = _new_zero_games(previous_score, score_data)
+        _require_zero_confirmation(zero_games, score_data)
         corrections_enabled = has_score_unlock_history(db, score_data.tournament_id)
         corrections = _scratch_changes(
             previous_score,
@@ -367,6 +408,7 @@ def create_or_update_score(
         logger.info(f"Upserted score for player {player.full_name}: G1={score.game1_total}, G2={score.game2_total}, G3={score.game3_total}")
 
         reset_payouts_if_needed(db, score.tournament_id, score.squad_id)
+        _record_zero_confirmations(db, zero_games=zero_games, score=score, player=player, user=current_user)
         if corrections_enabled:
             _record_corrections(db, changes=corrections, score=score, reason=correction_reason, user=current_user)
             record_tournament_event(
@@ -459,6 +501,9 @@ def update_score(
         handicap = get_handicap_for_bowler(player, score.tournament_id, db)
         logger.info(f"Calculating handicap for player {player.full_name} (avg={player.average}): {handicap}")
         
+        zero_games = _new_zero_games(score, score_data)
+        _require_zero_confirmation(zero_games, score_data)
+
         # Build score dictionary with calculated totals
         corrections_enabled = has_score_unlock_history(db, score.tournament_id)
         corrections = _scratch_changes(
@@ -467,7 +512,7 @@ def update_score(
             include_blank_values=corrections_enabled,
         ) if corrections_enabled else []
         correction_reason = _require_correction_reason(corrections, score_data.correction_reason)
-        score_dict = score_data.model_dump(exclude_unset=True, exclude={"correction_reason"})
+        score_dict = score_data.model_dump(exclude_unset=True, exclude={"correction_reason", "zero_confirmed"})
         score_dict.update(calculate_game_totals(score_data, handicap))
         before_values = {field: getattr(score, field) for field in score_dict}
         
@@ -475,6 +520,7 @@ def update_score(
         for field, value in score_dict.items():
             setattr(score, field, value)
 
+        _record_zero_confirmations(db, zero_games=zero_games, score=score, player=player, user=current_user)
         if corrections_enabled:
             _record_corrections(db, changes=corrections, score=score, reason=correction_reason, user=current_user)
             record_tournament_event(

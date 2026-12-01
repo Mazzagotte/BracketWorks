@@ -9,6 +9,7 @@ from ...core import models, schemas
 from ...services.tc_dashboard_summary import filled_spots_by_tournament, registration_summary
 from ...services.tc_tournament_logo import validate_tournament_logo_upload
 from ...services.tournament_access import require_tc_tournament_permission
+from app.core.utc import utc_isoformat
 from ...services.tc_setup_validation import (
     PUBLISHED_SNAPSHOT_KEY,
     clean_setup_payload,
@@ -114,7 +115,7 @@ def list_tournament_registrations(
         registrations.append(
             {
                 "id": row.confirmation_code,
-                "submitted_at": row.submitted_at.isoformat() if row.submitted_at else None,
+                "submitted_at": utc_isoformat(row.submitted_at),
                 "status": row.status,
                 "form": {
                     "first_name": row.contact_first_name,

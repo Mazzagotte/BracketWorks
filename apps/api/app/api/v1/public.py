@@ -4,6 +4,7 @@ No authentication required — intended for QR-code accessible display pages.
 """
 
 from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException, Query, Request, Response
+from app.core.utc import utc_isoformat
 from sqlalchemy.orm import Session
 from sqlalchemy import func
 from typing import Any, Literal, Optional
@@ -634,11 +635,7 @@ def list_public_tournaments(
             "public_url": f"/view/{_slugify_tournament_name(t.name)}",
             "has_logo": False,
             "logo_url": None,
-            "last_activity_at": (
-                bracket_stats_by_tournament.get(t.id, (None, 0))[0].isoformat()
-                if bracket_stats_by_tournament.get(t.id, (None, 0))[0] is not None
-                else None
-            ),
+            "last_activity_at": utc_isoformat(bracket_stats_by_tournament.get(t.id, (None, 0))[0]),
             "live_fingerprint": (
                 f"b:{bracket_stats_by_tournament.get(t.id, (None, 0))[1]}:"
                 f"{int(bracket_stats_by_tournament.get(t.id, (None, 0))[0].timestamp()) if bracket_stats_by_tournament.get(t.id, (None, 0))[0] is not None else 0}|"
@@ -1492,7 +1489,7 @@ def submit_public_tc_tournament_registration(
         "status": registration_status,
         "registration_id": registration.confirmation_code,
         "submission_id": registration.confirmation_code,
-        "submitted_at": registration.submitted_at.isoformat(),
+        "submitted_at": utc_isoformat(registration.submitted_at),
         "subtotal_cents": subtotal_cents,
         "fees_cents": side_event_fees_cents,
         "total_cents": total_cents,

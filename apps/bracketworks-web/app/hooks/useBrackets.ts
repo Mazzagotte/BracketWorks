@@ -33,6 +33,34 @@ const waitForBracketJob = async (jobId: string): Promise<BracketPreview> => {
   throw new Error('Bracket generation timed out. Please try again.')
 }
 
+export interface BracketShortfallOutcome {
+  brackets: number
+  byes: number
+  refunds: number
+}
+
+/** A bracket program one or two entries short of another bracket (byes off). */
+export interface BracketShortfall {
+  key: string
+  name: string
+  entries: number
+  short_by: number
+  without_byes: BracketShortfallOutcome
+  /** Null when one bye per bracket can't make another bracket. */
+  with_byes: BracketShortfallOutcome | null
+}
+
+/** The organizer's answer to the shortfall popup, passed to generation. */
+export interface BracketShortfallChoice {
+  useByes: string[]
+}
+
+export async function fetchBracketShortfalls(tournamentId: number, squadId?: number): Promise<BracketShortfall[]> {
+  const squadParam = squadId ? `?squad_id=${squadId}` : ''
+  const data = await apiClient.get<{ shortfalls?: BracketShortfall[] }>(`/api/v1/brackets/shortfalls/${tournamentId}${squadParam}`, false)
+  return data.shortfalls ?? []
+}
+
 export interface BracketPreview {
   size?: number
   rounds?: BracketRound[]  // Optional - for single bracket preview
@@ -124,7 +152,8 @@ export function useBrackets() {
     bracketSize: number = 8,
     saveToDb: boolean = true,
     forceRegenerate: boolean = false,
-    generationMode: BracketGenerationMode = 'experimental'
+    generationMode: BracketGenerationMode = 'experimental',
+    shortfallChoice?: BracketShortfallChoice,
   ) => {
     setLoading(true)
     setError(null)
@@ -147,15 +176,18 @@ export function useBrackets() {
 
       const experimentalParam = experimentalEnabled ? '&use_experimental=true' : ''
       const attemptsParam = experimentalEnabled && attempts ? `&experimental_attempts=${attempts}` : ''
+      const shortfallParam = shortfallChoice
+        ? `&confirm_shortfall=true${shortfallChoice.useByes.map(key => `&use_byes=${encodeURIComponent(key)}`).join('')}`
+        : ''
 
       let data: BracketPreview
       if (experimentalEnabled) {
         const job = await apiClient.post<BracketGenerationJob>(
-          `/api/v1/brackets/generate-multiple-async?tournament_id=${tournamentId}${squadParam}${forceParam}${experimentalParam}${attemptsParam}`
+          `/api/v1/brackets/generate-multiple-async?tournament_id=${tournamentId}${squadParam}${forceParam}${experimentalParam}${attemptsParam}${shortfallParam}`
         )
         data = await waitForBracketJob(job.job_id)
       } else {
-        const url = `/api/v1/brackets/generate-multiple?tournament_id=${tournamentId}${squadParam}${forceParam}`
+        const url = `/api/v1/brackets/generate-multiple?tournament_id=${tournamentId}${squadParam}${forceParam}${shortfallParam}`
         data = await apiClient.post<BracketPreview>(url)
       }
       setPreview(data)

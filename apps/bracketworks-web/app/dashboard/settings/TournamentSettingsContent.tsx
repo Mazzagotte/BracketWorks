@@ -19,6 +19,8 @@ import { BRACKET_SETTINGS_AUTOSAVE_DELAY_MS, getSidePotsStorageKey } from '../..
 import { notifySettingsChanged } from '../../lib/selection-session';
 import { normalizeSidePotsSettings } from '../utils/sidePots';
 import { TournamentStaffPanel } from './TournamentStaffPanel';
+import PublishLiveViewModal from '../../components/PublishLiveViewModal';
+import { setLiveViewPublic } from '../../lib/public-view';
 import { SettingsSection } from './SettingsSection';
 
 const createDefaultBracketSettings = (tournamentId = 0): BracketSettings => ({
@@ -75,6 +77,8 @@ export function TournamentSettingsContent({ tournamentId, layout = 'page' }: Tou
   const [tournament, setTournament] = useState<Tournament | null>(null);
   const [bracketSettings, setBracketSettings] = useState<BracketSettings>(createDefaultBracketSettings());
   const [sidePots, setSidePots] = useState<SidePotsSettings>(createDefaultSidePots());
+  const [isPublishPromptOpen, setIsPublishPromptOpen] = useState(false);
+  const [isSavingVisibility, setIsSavingVisibility] = useState(false);
 
   const bracketSettingsRef = useRef<BracketSettings>(bracketSettings);
   const autosaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -322,6 +326,25 @@ export function TournamentSettingsContent({ tournamentId, layout = 'page' }: Tou
     void fetchTournament();
   }, [effectiveAuthToken, tournamentId, addToast]);
 
+  const saveLiveViewVisibility = async (isPublic: boolean) => {
+    setIsSavingVisibility(true);
+    try {
+      const status = await setLiveViewPublic(String(tournamentId), isPublic);
+      setTournament(prev => (prev ? { ...prev, is_public: status.isPublic } : prev));
+      setIsPublishPromptOpen(false);
+      addToast({
+        type: 'success',
+        message: status.isPublic ? 'The live view is now public.' : 'The live view is now private.',
+        duration: 3000,
+      });
+    } catch (error) {
+      logger.error('Failed to change live view visibility', { tournamentId, error: getErrorContext(error) });
+      addToast({ type: 'error', message: 'Unable to change the live view. Please try again.', duration: 5000 });
+    } finally {
+      setIsSavingVisibility(false);
+    }
+  };
+
   if (!isAuthInitialized || (!tournament && (isUserAuthenticated || hasActiveSession))) {
     return <p className={pageStyles.status} role="status">Loading tournament settings...</p>;
   }
@@ -485,6 +508,34 @@ export function TournamentSettingsContent({ tournamentId, layout = 'page' }: Tou
             ))}
           </div>
         </fieldset>
+      </SettingsSection>
+
+      <SettingsSection
+        id="live-view"
+        inModal={inModal}
+        title="Live view"
+        description="The public page with standings, brackets, and side pots."
+      >
+        <CheckboxField
+          label="Public live view"
+          helper={tournament.is_public
+            ? 'Anyone with the link or QR code can see bowler names, scores, brackets, and side pots.'
+            : 'Private. The live view link and QR code don\'t open for anyone until you make it public.'}
+          checked={Boolean(tournament.is_public)}
+          disabled={isSavingVisibility}
+          onChange={e => {
+            // Turning it on always goes through the warning; turning it off is immediate.
+            if (e.target.checked) setIsPublishPromptOpen(true);
+            else void saveLiveViewVisibility(false);
+          }}
+        />
+        <PublishLiveViewModal
+          open={isPublishPromptOpen}
+          tournamentName={tournament.name}
+          busy={isSavingVisibility}
+          onCancel={() => setIsPublishPromptOpen(false)}
+          onPublish={() => { void saveLiveViewVisibility(true); }}
+        />
       </SettingsSection>
 
       <TournamentStaffPanel tournamentId={tournamentId} ownerUserId={tournament.user_id ?? 0} inModal={inModal} />

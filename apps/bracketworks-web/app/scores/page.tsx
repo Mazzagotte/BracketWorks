@@ -46,7 +46,7 @@ import { useScoreFilters } from './hooks/useScoreFilters'
 import { useScoreEditing } from './hooks/useScoreEditing'
 import { useScoreLock } from './hooks/useScoreLock'
 import { useOfflineScoreSync } from './hooks/useOfflineScoreSync'
-import { CalcPayoutsModal, BracketMismatchModal, ScoreCorrectionModal, UnlockScoresModal } from './components/ScoreConfirmModals'
+import { CalcPayoutsModal, BracketMismatchModal, ImportZeroScoresModal, ScoreCorrectionModal, UnlockScoresModal, ZeroScoreModal, type ImportZeroScore } from './components/ScoreConfirmModals'
 import { ScoreEntryTable } from './components/ScoreEntryTable'
 import { MobileScoreCardList } from './components/MobileScoreCard'
 
@@ -67,6 +67,7 @@ export default function ScoresPage() {
   const [showUnlockScoresConfirm, setShowUnlockScoresConfirm] = useState(false)
   const [isUnlockingScores, setIsUnlockingScores] = useState(false)
   const [missingScoreNames, setMissingScoreNames] = useState<string[]>([])
+  const [zeroScoreLines, setZeroScoreLines] = useState<string[]>([])
   const importFileRef = useRef<HTMLInputElement | null>(null)
 
   // ── Core data ──────────────────────────────────────────────────────────────
@@ -100,6 +101,11 @@ export default function ScoresPage() {
     pendingScoreCorrection,
     confirmScoreCorrection,
     cancelScoreCorrection,
+    pendingZeroScore,
+    requestZeroScore,
+    confirmZeroScore,
+    cancelZeroScore,
+    cancelPendingSave,
     clearGameConfirm,
     setClearGameConfirm,
     rowStateCounts,
@@ -162,6 +168,9 @@ export default function ScoresPage() {
     }
     const missing = players.filter(hasMissingScore).map(p => `${p.firstName} ${p.lastName}`.trim())
     setMissingScoreNames(missing)
+    setZeroScoreLines(players.flatMap(p => ([1, 2, 3] as const).flatMap(g =>
+      p.scores?.[`game${g}_scratch`] === 0 ? [`${`${p.firstName} ${p.lastName}`.trim()}, game ${g}`] : []
+    )))
     setShowCalcPayoutsConfirm(true)
   }, [players, tournament, selectedSquad, sessionToken])
 
@@ -218,6 +227,63 @@ export default function ScoresPage() {
   }, [addToast, filteredPlayers, isScoresLocked, selectedSquad, tournament])
 
   // ── Import handler ─────────────────────────────────────────────────────────
+  type MatchedImportRow = { player: Player; scores: { game1_scratch?: number; game2_scratch?: number; game3_scratch?: number } }
+  type PreparedScoreImport = {
+    matched: MatchedImportRow[]
+    token: string
+    tournamentId: string
+    squadId: number
+    skipped: number
+    invalidCells: number
+  }
+  const [pendingImport, setPendingImport] = useState<{ prepared: PreparedScoreImport; zeros: ImportZeroScore[] } | null>(null)
+
+  const runScoreImport = useCallback(async (prepared: PreparedScoreImport, zeroConfirmed: boolean) => {
+    const { matched, token, tournamentId, squadId, skipped, invalidCells } = prepared
+    setIsImporting(true)
+    try {
+      const scoreMap = new Map(matched.map(item => [item.player.id, item.scores]))
+      setPlayers(prev => prev.map(player => {
+        const imp = scoreMap.get(player.id)
+        if (!imp) return player
+        const scores = { ...player.scores }
+        for (const g of [1, 2, 3] as const) {
+          const value = imp[`game${g}_scratch`]
+          if (value === undefined) continue
+          scores[`game${g}_scratch`] = value
+          scores[`game${g}_with_handicap`] = value + (player.handicap || 0)
+        }
+        return { ...player, scores }
+      }))
+      const results = await Promise.allSettled(
+        matched.map(item => apiFetch(API('/api/v1/scores/'), {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            player_id: item.player.id,
+            tournament_id: parseInt(tournamentId, 10),
+            squad_id: squadId,
+            game1_scratch: item.scores.game1_scratch,
+            game2_scratch: item.scores.game2_scratch,
+            game3_scratch: item.scores.game3_scratch,
+            ...(zeroConfirmed ? { zero_confirmed: true } : {}),
+          }),
+        }))
+      )
+      const persisted = results.filter(r => r.status === 'fulfilled' && r.value.ok).length
+      const failed = matched.length - persisted
+      const notes = [
+        `Imported ${persisted} player score${persisted !== 1 ? 's' : ''}.`,
+        failed > 0 ? `${failed} failed to save.` : '',
+        skipped > 0 ? `${skipped} row${skipped !== 1 ? 's' : ''} skipped (no player match).` : '',
+        invalidCells > 0 ? `${invalidCells} cell${invalidCells !== 1 ? 's' : ''} not imported (scores must be whole numbers from 0 to 300).` : '',
+      ].filter(Boolean)
+      addToast({ message: notes.join(' '), type: failed > 0 || invalidCells > 0 ? 'warning' : 'success', duration: 6000 })
+    } catch (err) {
+      addToast({ message: `Failed to import Excel file: ${err instanceof Error ? err.message : 'Unknown error'}`, type: 'error', duration: 5000 })
+    } finally { setIsImporting(false) }
+  }, [addToast, setPlayers])
+
   const handleImportScoresFileSelected = useCallback(async (e: React.ChangeEvent<HTMLInputElement>) => {
     if (isScoresLocked) { addToast({ message: 'Scores are locked. Unlock scores to import changes.', type: 'warning', duration: 3000 }); e.target.value = ''; return }
     const file = e.target.files?.[0]
@@ -232,8 +298,9 @@ export default function ScoresPage() {
       if (parsedRows.length === 0) { addToast({ message: 'No score rows found in file.', type: 'warning', duration: 3000 }); return }
       const byId = new Map(playersRef.current.map(p => [p.id, p]))
       const byName = new Map(playersRef.current.map(p => [`${(p.firstName || '').trim().toLowerCase()}|${(p.lastName || '').trim().toLowerCase()}`, p]))
-      const matched: Array<{ player: Player; scores: { game1_scratch?: number; game2_scratch?: number; game3_scratch?: number } }> = []
+      const matched: MatchedImportRow[] = []
       let skipped = 0
+      const invalidCells = parsedRows.reduce((sum, row) => sum + row.invalidGames.length, 0)
       parsedRows.forEach(row => {
         const hasAny = row.game1_scratch !== undefined || row.game2_scratch !== undefined || row.game3_scratch !== undefined
         if (!hasAny) return
@@ -244,22 +311,22 @@ export default function ScoresPage() {
         matched.push({ player: target, scores: { game1_scratch: row.game1_scratch, game2_scratch: row.game2_scratch, game3_scratch: row.game3_scratch } })
       })
       if (matched.length === 0) { addToast({ message: 'No matching players found for imported score rows.', type: 'warning', duration: 4000 }); return }
-      const scoreMap = new Map(matched.map(item => [item.player.id, item.scores]))
-      setPlayers(prev => prev.map(player => {
-        const imp = scoreMap.get(player.id)
-        if (!imp) return player
-        return { ...player, scores: { ...player.scores, game1_scratch: imp.game1_scratch, game1_with_handicap: imp.game1_scratch !== undefined ? imp.game1_scratch + (player.handicap || 0) : undefined, game2_scratch: imp.game2_scratch, game2_with_handicap: imp.game2_scratch !== undefined ? imp.game2_scratch + (player.handicap || 0) : undefined, game3_scratch: imp.game3_scratch, game3_with_handicap: imp.game3_scratch !== undefined ? imp.game3_scratch + (player.handicap || 0) : undefined } }
-      }))
-      const results = await Promise.allSettled(
-        matched.map(item => apiFetch(API('/api/v1/scores/'), { method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ player_id: item.player.id, tournament_id: parseInt(tournamentId, 10), squad_id: squad.id, game1_scratch: item.scores.game1_scratch, game2_scratch: item.scores.game2_scratch, game3_scratch: item.scores.game3_scratch }) }))
-      )
-      const persisted = results.filter(r => r.status === 'fulfilled' && r.value.ok).length
-      const failed = matched.length - persisted
-      addToast({ message: `Imported ${persisted} player score${persisted !== 1 ? 's' : ''}.` + (failed > 0 ? ` ${failed} failed to save.` : '') + (skipped > 0 ? ` ${skipped} row${skipped !== 1 ? 's' : ''} skipped (no player match).` : ''), type: failed > 0 ? 'warning' : 'success', duration: 5000 })
+      const prepared: PreparedScoreImport = { matched, token, tournamentId, squadId: squad.id, skipped, invalidCells }
+      // A 0 in the file needs the same confirmation as a 0 typed by hand.
+      const zeros: ImportZeroScore[] = matched.flatMap(item => ([1, 2, 3] as const).flatMap(g =>
+        item.scores[`game${g}_scratch`] === 0 && item.player.scores?.[`game${g}_scratch`] !== 0
+          ? [{ playerName: `${item.player.firstName} ${item.player.lastName}`.trim(), gameNumber: g }]
+          : []
+      ))
+      if (zeros.length > 0) {
+        setPendingImport({ prepared, zeros })
+        return
+      }
+      await runScoreImport(prepared, false)
     } catch (err) {
       addToast({ message: `Failed to import Excel file: ${err instanceof Error ? err.message : 'Unknown error'}`, type: 'error', duration: 5000 })
     } finally { setIsImporting(false); e.target.value = '' }
-  }, [addToast, isScoresLocked, playersRef, selectedSquadRef, sessionToken, setPlayers])
+  }, [addToast, isScoresLocked, playersRef, runScoreImport, selectedSquadRef, sessionToken])
 
   // ── Dev/admin: randomize all scores ───────────────────────────────────────
   const handleRandomizeScores = useCallback(async () => {
@@ -394,6 +461,7 @@ export default function ScoresPage() {
         <CalcPayoutsModal
           open={showCalcPayoutsConfirm}
           missingScoreNames={missingScoreNames}
+          zeroScoreLines={zeroScoreLines}
           playerCount={players.length}
           onClose={() => setShowCalcPayoutsConfirm(false)}
           onProceed={() => { setShowCalcPayoutsConfirm(false); void unlockPayoutsAndGo() }}
@@ -403,6 +471,16 @@ export default function ScoresPage() {
           request={pendingScoreCorrection}
           onCancel={cancelScoreCorrection}
           onConfirm={confirmScoreCorrection}
+        />
+        <ZeroScoreModal request={pendingZeroScore} onChange={cancelZeroScore} onConfirm={confirmZeroScore} />
+        <ImportZeroScoresModal
+          zeros={pendingImport?.zeros ?? null}
+          onCancel={() => setPendingImport(null)}
+          onConfirm={() => {
+            const prepared = pendingImport?.prepared
+            setPendingImport(null)
+            if (prepared) void runScoreImport(prepared, true)
+          }}
         />
         <UnlockScoresModal
           open={showUnlockScoresConfirm}
@@ -506,6 +584,8 @@ export default function ScoresPage() {
                           totalItems={filteredPlayers.length}
                           onToggleExpand={id => setMobileExpandedPlayers(prev => ({ ...prev, [id]: !prev[id] }))}
                           onUpdateScore={updateScore}
+                          onCancelPendingSave={cancelPendingSave}
+                          onRequestZeroScore={requestZeroScore}
                           onFocusNext={focusNextMobileInput}
                           onSaveAll={saveAllVisibleScores}
                           onPageChange={paginationHook.goToPage}
@@ -519,6 +599,8 @@ export default function ScoresPage() {
                           rowSaveState={rowSaveState}
                           isScoresLocked={isScoresLocked}
                           onUpdateScore={updateScore}
+                          onCancelPendingSave={cancelPendingSave}
+                          onRequestZeroScore={requestZeroScore}
                           onKeyDown={handleKeyDown}
                           currentPage={paginationHook.currentPage}
                           totalPages={paginationHook.totalPages}

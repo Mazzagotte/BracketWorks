@@ -19,6 +19,12 @@ export interface PendingScoreCorrection {
   nextValue: number | undefined
 }
 
+export interface PendingZeroScore {
+  playerId: number
+  playerName: string
+  field: string
+}
+
 export interface UseScoreEditingArgs {
   players: Player[]
   setPlayers: Dispatch<SetStateAction<Player[]>>
@@ -42,6 +48,11 @@ export interface UseScoreEditingResult {
   pendingScoreCorrection: PendingScoreCorrection | null
   confirmScoreCorrection: (reason: string) => void
   cancelScoreCorrection: () => void
+  pendingZeroScore: PendingZeroScore | null
+  requestZeroScore: (playerId: number, field: string) => void
+  confirmZeroScore: () => void
+  cancelZeroScore: () => void
+  cancelPendingSave: (playerId: number, field: string) => void
   clearGameConfirm: 2 | 3 | null
   setClearGameConfirm: Dispatch<SetStateAction<2 | 3 | null>>
   rowStateCounts: { saving: number; failed: number }
@@ -50,7 +61,7 @@ export interface UseScoreEditingResult {
     playerId: number,
     field: string,
     value: number | undefined,
-    options?: { trackHistory?: boolean; moveNextOnMobile?: boolean }
+    options?: { trackHistory?: boolean; moveNextOnMobile?: boolean; zeroConfirmed?: boolean }
   ) => Promise<void>
   retryPlayerSave: (player: Player) => Promise<void>
   saveAllVisibleScores: () => Promise<void>
@@ -62,6 +73,11 @@ export interface UseScoreEditingResult {
 }
 
 const SCORE_SAVE_DEBOUNCE_MS = 500
+
+function gameTotalField(field: string): string {
+  const gameNumber = field.includes('game1') ? '1' : field.includes('game2') ? '2' : '3'
+  return `game${gameNumber}_with_handicap`
+}
 const SCORE_FIELDS = ['game1_scratch', 'game2_scratch', 'game3_scratch'] as const
 
 /**
@@ -91,6 +107,7 @@ export function useScoreEditing({
   const [rowSaveState, setRowSaveState] = useState<Record<number, RowSaveState>>({})
   const [lastEdit, setLastEdit] = useState<ScoreEditHistory | null>(null)
   const [pendingScoreCorrection, setPendingScoreCorrection] = useState<PendingScoreCorrection | null>(null)
+  const [pendingZeroScore, setPendingZeroScore] = useState<PendingZeroScore | null>(null)
   const [clearGameConfirm, setClearGameConfirm] = useState<2 | 3 | null>(null)
   const debouncedSavesRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map())
   const correctionOriginalsRef = useRef<Map<string, number | null | undefined>>(new Map())
@@ -147,6 +164,7 @@ export function useScoreEditing({
     field: string,
     value: number | undefined,
     correctionReason?: string,
+    zeroConfirmed = false,
   ) => {
     const saveKey = `${playerId}-${field}`
     try {
@@ -164,21 +182,15 @@ export function useScoreEditing({
         return
       }
 
-      const updatedScores = { ...player.scores, [field]: value }
-      if (field.includes('scratch')) {
-        const gameNumber = field.includes('game1') ? '1' : field.includes('game2') ? '2' : '3'
-        updatedScores[`game${gameNumber}_with_handicap` as keyof typeof updatedScores] =
-          (value || 0) + (player.handicap || 0)
-      }
-
+      // Send only the game that changed. A blank game is sent as null and stays blank;
+      // sending the whole row let one save overwrite another and turned blanks into 0.
       const payload = {
         player_id: playerId,
         tournament_id: parseInt(tournamentId),
         squad_id: selectedSquadRef.current.id,
-        game1_scratch: updatedScores.game1_scratch ?? 0,
-        game2_scratch: updatedScores.game2_scratch ?? 0,
-        game3_scratch: updatedScores.game3_scratch ?? 0,
+        [field]: value ?? null,
         ...(correctionReason ? { correction_reason: correctionReason } : {}),
+        ...(zeroConfirmed ? { zero_confirmed: true } : {}),
       }
 
       if (!isOnline) {
@@ -258,9 +270,9 @@ export function useScoreEditing({
     playerId: number,
     field: string,
     value: number | undefined,
-    options: { trackHistory?: boolean; moveNextOnMobile?: boolean } = {},
+    options: { trackHistory?: boolean; moveNextOnMobile?: boolean; zeroConfirmed?: boolean } = {},
   ) => {
-    const { trackHistory = true, moveNextOnMobile = false } = options
+    const { trackHistory = true, moveNextOnMobile = false, zeroConfirmed = false } = options
 
     if (isScoresLocked) {
       addToast({ message: 'Scores are locked. Unlock scores to edit.', type: 'warning', duration: 2500 })
@@ -271,6 +283,12 @@ export function useScoreEditing({
     if (!validation.isValid) {
       addToast({ message: `Invalid score: ${value}. ${validation.message}`, type: 'error', duration: 4000 })
       return
+    }
+
+    // A 0 is saved only after the scorer confirms it (see requestZeroScore).
+    if (value === 0 && !zeroConfirmed) {
+      const currentScore = (playersRef.current.find(p => p.id === playerId)?.scores as Record<string, number | null | undefined> | undefined)?.[field]
+      if (currentScore !== 0) return
     }
 
     const saveKey = `${playerId}-${field}`
@@ -291,8 +309,8 @@ export function useScoreEditing({
       if (player.id !== playerId) return player
       const updated = { ...player, scores: { ...player.scores, [field]: value } }
       if (field.includes('scratch')) {
-        const gn = field.includes('game1') ? '1' : field.includes('game2') ? '2' : '3'
-        updated.scores![`game${gn}_total` as keyof typeof updated.scores] = (value || 0) + (player.handicap || 0)
+        updated.scores![gameTotalField(field) as keyof typeof updated.scores] =
+          value === undefined ? undefined : value + (player.handicap || 0)
       }
       return updated
     }))
@@ -322,12 +340,12 @@ export function useScoreEditing({
             nextValue: value,
           })
           pendingCorrectionSaveRef.current = reason => {
-            void persistScore(playerId, field, value, reason)
+            void persistScore(playerId, field, value, reason, zeroConfirmed)
           }
           return
         }
 
-        void persistScore(playerId, field, value)
+        void persistScore(playerId, field, value, undefined, zeroConfirmed)
     }, SCORE_SAVE_DEBOUNCE_MS)
 
     debouncedSavesRef.current.set(saveKey, timerId)
@@ -342,6 +360,45 @@ export function useScoreEditing({
     setPlayers,
     setPendingScoreCorrection,
   ])
+
+  const cancelPendingSave = useCallback((playerId: number, field: string) => {
+    const saveKey = `${playerId}-${field}`
+    const existing = debouncedSavesRef.current.get(saveKey)
+    if (!existing) return
+    clearTimeout(existing)
+    debouncedSavesRef.current.delete(saveKey)
+    setRowSaveState(prev => (prev[playerId] === 'saving' ? { ...prev, [playerId]: 'idle' } : prev))
+  }, [])
+
+  const requestZeroScore = useCallback((playerId: number, field: string) => {
+    if (isScoresLocked) return
+    const player = playersRef.current.find(p => p.id === playerId)
+    if (!player) return
+    const currentScore = (player.scores as Record<string, number | null | undefined> | undefined)?.[field]
+    if (currentScore === 0) return
+    cancelPendingSave(playerId, field)
+    setPendingZeroScore({ playerId, playerName: `${player.firstName} ${player.lastName}`.trim(), field })
+  }, [cancelPendingSave, isScoresLocked, playersRef])
+
+  const confirmZeroScore = useCallback(() => {
+    if (!pendingZeroScore) return
+    const { playerId, field } = pendingZeroScore
+    setPendingZeroScore(null)
+    void updateScore(playerId, field, 0, { zeroConfirmed: true })
+  }, [pendingZeroScore, updateScore])
+
+  const cancelZeroScore = useCallback(() => {
+    if (!pendingZeroScore) return
+    const { playerId, field } = pendingZeroScore
+    setPendingZeroScore(null)
+    // Return the scorer to the cell so they can type the right score.
+    window.setTimeout(() => {
+      const el = document.querySelector(
+        `input[data-player="${playerId}"][data-field="${field}"], input[data-mobile-player="${playerId}"][data-mobile-field="${field}"]`
+      ) as HTMLInputElement | null
+      if (el) { el.focus(); el.select() }
+    }, 0)
+  }, [pendingZeroScore])
 
   const retryPlayerSave = useCallback(async (player: Player) => {
     const token = sessionToken
@@ -528,6 +585,11 @@ export function useScoreEditing({
     pendingScoreCorrection,
     confirmScoreCorrection,
     cancelScoreCorrection,
+    pendingZeroScore,
+    requestZeroScore,
+    confirmZeroScore,
+    cancelZeroScore,
+    cancelPendingSave,
     clearGameConfirm,
     setClearGameConfirm,
     rowStateCounts,

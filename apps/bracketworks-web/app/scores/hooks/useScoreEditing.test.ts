@@ -228,4 +228,112 @@ describe('useScoreEditing — core behaviors', () => {
     expect(mockApiFetch).not.toHaveBeenCalled()
     expect(result.current.rowSaveState[1]).toBe('failed')
   })
+
+  it('saves only the edited game and never sends blank games as 0', async () => {
+    const player = makePlayer(1, { game1_scratch: 150 } as Player['scores'])
+    const args = buildArgs([player])
+    mockApiFetch.mockResolvedValue(new Response('{}', { status: 200 }))
+
+    const { result } = renderHook(() => useScoreEditing(args))
+
+    await act(async () => {
+      void result.current.updateScore(1, 'game2_scratch', 180)
+    })
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(600)
+    })
+
+    const body = JSON.parse((mockApiFetch.mock.calls[0]?.[1] as RequestInit).body as string)
+    expect(body).toEqual({ player_id: 1, tournament_id: 42, squad_id: 7, game2_scratch: 180 })
+  })
+
+  it('sends a cleared game as null', async () => {
+    const player = makePlayer(1, { game1_scratch: 150 } as Player['scores'])
+    const args = buildArgs([player])
+    mockApiFetch.mockResolvedValue(new Response('{}', { status: 200 }))
+
+    const { result } = renderHook(() => useScoreEditing(args))
+
+    await act(async () => {
+      void result.current.updateScore(1, 'game1_scratch', undefined)
+    })
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(600)
+    })
+
+    const body = JSON.parse((mockApiFetch.mock.calls[0]?.[1] as RequestInit).body as string)
+    expect(body.game1_scratch).toBeNull()
+    expect(body).not.toHaveProperty('game2_scratch')
+  })
+
+  it('does not save a 0 until it is confirmed', async () => {
+    const player = makePlayer(1)
+    const args = buildArgs([player])
+    mockApiFetch.mockResolvedValue(new Response('{}', { status: 200 }))
+
+    const { result } = renderHook(() => useScoreEditing(args))
+
+    await act(async () => {
+      void result.current.updateScore(1, 'game2_scratch', 0)
+    })
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(600)
+    })
+    expect(mockApiFetch).not.toHaveBeenCalled()
+
+    act(() => {
+      result.current.requestZeroScore(1, 'game2_scratch')
+    })
+    expect(result.current.pendingZeroScore).toEqual({ playerId: 1, playerName: 'Test Player1', field: 'game2_scratch' })
+
+    await act(async () => {
+      result.current.confirmZeroScore()
+    })
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(600)
+    })
+
+    expect(result.current.pendingZeroScore).toBeNull()
+    const body = JSON.parse((mockApiFetch.mock.calls[0]?.[1] as RequestInit).body as string)
+    expect(body).toMatchObject({ game2_scratch: 0, zero_confirmed: true })
+  })
+
+  it('choosing Change on the zero prompt saves nothing', async () => {
+    const player = makePlayer(1)
+    const args = buildArgs([player])
+
+    const { result } = renderHook(() => useScoreEditing(args))
+
+    act(() => {
+      result.current.requestZeroScore(1, 'game3_scratch')
+    })
+    act(() => {
+      result.current.cancelZeroScore()
+    })
+    await act(async () => {
+      await vi.runAllTimersAsync()
+    })
+
+    expect(result.current.pendingZeroScore).toBeNull()
+    expect(mockApiFetch).not.toHaveBeenCalled()
+  })
+
+  it('cancelPendingSave drops a queued save', async () => {
+    const player = makePlayer(1)
+    const args = buildArgs([player])
+
+    const { result } = renderHook(() => useScoreEditing(args))
+
+    await act(async () => {
+      void result.current.updateScore(1, 'game1_scratch', 30)
+    })
+    act(() => {
+      result.current.cancelPendingSave(1, 'game1_scratch')
+    })
+    await act(async () => {
+      await vi.runAllTimersAsync()
+    })
+
+    expect(mockApiFetch).not.toHaveBeenCalled()
+  })
 })
