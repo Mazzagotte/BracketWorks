@@ -198,4 +198,27 @@ describe('useDashboardWorkflowModel', () => {
     expect(result.current.workflowSteps[4]?.done).toBe(true)
     expect(result.current.payoutStatusLabel).toBe('Finalized')
   })
+
+  it('does not send the scorer back to score entry once payouts are calculated', () => {
+    const { result } = renderHook(() =>
+      useDashboardWorkflowModel(
+        buildArgs({
+          workflowStatus: {
+            status_squad_id: 47,
+            has_generated_brackets: true,
+            has_payout_summary: true,
+            payouts_finalized: false,
+            scores_locked: true,
+          },
+          loadedEntries: 13,
+          squadsLength: 2,
+          // "Proceed anyway" can calculate payouts with a score still missing.
+          scoreProgress: { completed: 12, entered: 13, total: 13, percent: 92, loading: false },
+        }),
+      ),
+    )
+
+    expect(result.current.contextPrimaryAction.key).toBe('finalize-payouts')
+  })
 })
+

@@ -434,3 +434,81 @@ def test_scores_require_tournament_access(
         headers=outsider_headers,
     )
     assert forbidden.status_code == 403
+
+
+def _score_setup(api_client: TestClient, headers: dict[str, str], name: str) -> tuple[dict, dict, dict]:
+    tournament = _create_tournament(api_client, headers)
+    squad = _create_squad(api_client, headers, tournament["id"], "10:00")
+    _configure_brackets(api_client, headers, tournament["id"])
+    bowler = _create_bowler(api_client, headers, tournament["id"], squad["id"], name=name, average=170)
+    return tournament, squad, bowler
+
+
+def test_negative_score_is_rejected(api_client: TestClient, auth_identity):
+    tournament, squad, bowler = _score_setup(api_client, auth_identity.headers, "Negative Player")
+    response = api_client.post(
+        "/api/v1/scores/",
+        headers=auth_identity.headers,
+        json={"player_id": bowler["id"], "tournament_id": tournament["id"], "squad_id": squad["id"], "game1_scratch": -5},
+    )
+    assert response.status_code == 422
+
+
+def test_single_game_save_leaves_other_games_blank(api_client: TestClient, auth_identity):
+    tournament, squad, bowler = _score_setup(api_client, auth_identity.headers, "Blank Player")
+    response = api_client.post(
+        "/api/v1/scores/",
+        headers=auth_identity.headers,
+        json={"player_id": bowler["id"], "tournament_id": tournament["id"], "squad_id": squad["id"], "game1_scratch": 150},
+    )
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["game1_scratch"] == 150
+    assert body["game2_scratch"] is None and body["game2_with_handicap"] is None
+    assert body["game3_scratch"] is None and body["game3_with_handicap"] is None
+
+    # A second single-game save must not touch game 1.
+    response = api_client.post(
+        "/api/v1/scores/",
+        headers=auth_identity.headers,
+        json={"player_id": bowler["id"], "tournament_id": tournament["id"], "squad_id": squad["id"], "game3_scratch": 160},
+    )
+    body = response.json()
+    assert (body["game1_scratch"], body["game2_scratch"], body["game3_scratch"]) == (150, None, 160)
+
+
+def test_zero_score_requires_confirmation_and_is_recorded(
+    api_client: TestClient, auth_identity, db_session: Session
+):
+    tournament, squad, bowler = _score_setup(api_client, auth_identity.headers, "Zero Player")
+    base = {"player_id": bowler["id"], "tournament_id": tournament["id"], "squad_id": squad["id"]}
+
+    unconfirmed = api_client.post("/api/v1/scores/", headers=auth_identity.headers, json={**base, "game2_scratch": 0})
+    assert unconfirmed.status_code == 422
+    assert "must be confirmed" in unconfirmed.text
+
+    confirmed = api_client.post(
+        "/api/v1/scores/", headers=auth_identity.headers, json={**base, "game2_scratch": 0, "zero_confirmed": True}
+    )
+    assert confirmed.status_code == 200, confirmed.text
+    assert confirmed.json()["game2_scratch"] == 0
+
+    events = db_session.query(models.TournamentAuditLog).filter(
+        models.TournamentAuditLog.tournament_id == tournament["id"],
+        models.TournamentAuditLog.event_type == "score.zero_confirmed",
+    ).all()
+    assert len(events) == 1
+    assert "game 2" in events[0].summary
+
+    # Saving another game for the same bowler does not need a second confirmation.
+    other = api_client.post("/api/v1/scores/", headers=auth_identity.headers, json={**base, "game3_scratch": 180})
+    assert other.status_code == 200, other.text
+
+    # The update endpoint enforces the same rule.
+    score_id = confirmed.json()["id"]
+    update = api_client.put(f"/api/v1/scores/{score_id}", headers=auth_identity.headers, json={"game1_scratch": 0})
+    assert update.status_code == 422
+    update = api_client.put(
+        f"/api/v1/scores/{score_id}", headers=auth_identity.headers, json={"game1_scratch": 0, "zero_confirmed": True}
+    )
+    assert update.status_code == 200, update.text

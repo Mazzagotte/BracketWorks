@@ -1,0 +1,39 @@
+/* Shortfall popup before bracket generation: content inside the shared Modal. */
+
+.programs {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.program {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.program + .program {
+  padding-top: var(--space-4);
+  border-top: 1px solid var(--bw-border-subtle);
+}
+
+.programTitle {
+  margin: 0;
+  font: var(--type-subsection-title);
+  color: var(--bw-text-title);
+}
+
+.text {
+  margin: 0;
+  font: var(--type-body);
+  color: var(--bw-text-body);
+}
+
+.outcome {
+  margin: 0;
+  font: var(--type-body-small);
+  color: var(--bw-text-body);
+}

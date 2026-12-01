@@ -4,9 +4,10 @@ import { Badge, Button, ICON_SIZE, Pagination } from '@bracketworks/ui'
 import { Player } from '../../lib/types'
 import type { RowSaveState } from '../types'
 import { calculateTotalScratch, calculateTotalWithHandicap, calculateDisplayTotal, getGameTotal } from '../utils/scoreUtils'
+import { ScoreInput, type ScoreField, type ScoreInputHandlers } from './ScoreInput'
 import styles from './ScoreTable.module.css'
 
-interface MobileScoreCardListProps {
+interface MobileScoreCardListProps extends Omit<ScoreInputHandlers, 'onUpdateScore'> {
   paginatedItems: Player[]
   expandedPlayers: Record<number, boolean>
   rowSaveState: Record<number, RowSaveState>
@@ -40,6 +41,8 @@ export function MobileScoreCardList({
   onFocusNext,
   onSaveAll,
   onPageChange,
+  onCancelPendingSave,
+  onRequestZeroScore,
 }: MobileScoreCardListProps) {
   const firstShown = totalItems === 0 ? 0 : (currentPage - 1) * PAGE_SIZE + 1
   const lastShown = Math.min(currentPage * PAGE_SIZE, totalItems)
@@ -57,6 +60,8 @@ export function MobileScoreCardList({
             onUpdateScore={onUpdateScore}
             onFocusNext={onFocusNext}
             onSaveAll={onSaveAll}
+            onCancelPendingSave={onCancelPendingSave}
+            onRequestZeroScore={onRequestZeroScore}
           />
         ))}
       </ul>
@@ -73,7 +78,7 @@ export function MobileScoreCardList({
   )
 }
 
-interface MobileScoreRowProps {
+interface MobileScoreRowProps extends Omit<ScoreInputHandlers, 'onUpdateScore'> {
   player: Player
   isExpanded: boolean
   saveState: RowSaveState
@@ -93,6 +98,8 @@ function MobileScoreRow({
   onUpdateScore,
   onFocusNext,
   onSaveAll,
+  onCancelPendingSave,
+  onRequestZeroScore,
 }: MobileScoreRowProps) {
   const playerName = `${player.firstName} ${player.lastName}`.trim()
   const detailsId = `mobile-score-details-${player.id}`
@@ -124,28 +131,27 @@ function MobileScoreRow({
         <div id={detailsId} className={styles.mobileDetails}>
           <div className={styles.mobileGames}>
             {([1, 2, 3] as const).map(g => {
-              const field = `game${g}_scratch` as 'game1_scratch' | 'game2_scratch' | 'game3_scratch'
+              const field = `game${g}_scratch` as ScoreField
               const scratch = player.scores?.[field] as number | undefined
               const inputId = `mobile-score-${player.id}-${g}`
               return (
                 <div key={g} className={styles.mobileGame}>
                   <label htmlFor={inputId} className={styles.mobileGameLabel}>Game {g}</label>
-                  <input
+                  <ScoreInput
                     id={inputId}
-                    type="number"
-                    min="0"
-                    max="300"
-                    inputMode="numeric"
-                    enterKeyHint="next"
+                    variant="mobile"
+                    playerId={player.id}
+                    field={field}
+                    value={scratch}
                     disabled={isScoresLocked}
-                    data-mobile-player={player.id}
-                    data-mobile-field={field}
                     className={styles.mobileGameInput}
-                    value={scratch ?? ''}
-                    onChange={e => onUpdateScore(player.id, field, parseInt(e.target.value) || 0)}
+                    ariaLabel={`Game ${g} scratch for ${playerName}`}
                     onKeyDown={e => {
                       if (e.key === 'Enter') { e.preventDefault(); onFocusNext(player.id, field) }
                     }}
+                    onUpdateScore={onUpdateScore}
+                    onCancelPendingSave={onCancelPendingSave}
+                    onRequestZeroScore={onRequestZeroScore}
                   />
                   <span className={styles.mobileGameTotal}>{getGameTotal(scratch, player.handicap)}</span>
                 </div>

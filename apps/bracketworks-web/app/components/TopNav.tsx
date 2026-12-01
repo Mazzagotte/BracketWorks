@@ -26,7 +26,8 @@ import {
   requestDashboardSquadSelection,
   shouldRequireTimeSlotBeforeLeavingDashboard,
 } from '../lib/selection-session';
-import { preparePublicTournamentView } from '../lib/public-view';
+import { getLiveViewStatus, setLiveViewPublic } from '../lib/public-view';
+import PublishLiveViewModal from './PublishLiveViewModal';
 import { formatSquadLabel } from '../lib/squadDate';
 import { navLinks } from '../../components/nav-links';
 import ShareQRModal from './ShareQRModal';
@@ -49,6 +50,9 @@ export default function TopNav({ firstName }: TopNavProps) {
   const [isShareQROpen, setIsShareQROpen] = useState(false);
   const [sharePublicUrl, setSharePublicUrl] = useState<string | null>(null);
   const [isPreparingShare, setIsPreparingShare] = useState(false);
+  // Set while the "make the live view public?" warning waits for an answer.
+  const [publishRequest, setPublishRequest] = useState<{ action: 'open' | 'share'; tournamentName: string } | null>(null);
+  const [isPublishing, setIsPublishing] = useState(false);
 
   const displayName = firstName || currentUser?.name || 'User';
 
@@ -88,13 +92,24 @@ export default function TopNav({ firstName }: TopNavProps) {
     }
   };
 
+  const showLiveView = (path: string) => {
+    window.open(path, '_blank', 'noopener,noreferrer');
+  };
+
+  const showShareQR = (path: string) => {
+    setSharePublicUrl(new URL(path, window.location.origin).toString());
+    setIsShareQROpen(true);
+  };
+
+  // Live View is private until the organizer publishes it; these buttons never publish on their own.
   const openBowlerView = async () => {
     if (!tournamentId) return;
     try {
-      const publicViewUrl = await preparePublicTournamentView(tournamentId);
-      window.open(publicViewUrl, '_blank', 'noopener,noreferrer');
+      const status = await getLiveViewStatus(tournamentId);
+      if (status.isPublic) showLiveView(status.path);
+      else setPublishRequest({ action: 'open', tournamentName: status.tournamentName || activeTournament || '' });
     } catch (error) {
-      logger.error('Failed to prepare public tournament view', { tournamentId, error });
+      logger.error('Failed to read live view status', { tournamentId, error });
       showErrorToast('Unable to open Live View. Please confirm the tournament is loaded and try again.');
     }
   };
@@ -103,14 +118,31 @@ export default function TopNav({ firstName }: TopNavProps) {
     if (!tournamentId || !activeTournament) return;
     setIsPreparingShare(true);
     try {
-      const publicViewUrl = await preparePublicTournamentView(tournamentId);
-      setSharePublicUrl(new URL(publicViewUrl, window.location.origin).toString());
-      setIsShareQROpen(true);
+      const status = await getLiveViewStatus(tournamentId);
+      if (status.isPublic) showShareQR(status.path);
+      else setPublishRequest({ action: 'share', tournamentName: status.tournamentName || activeTournament });
     } catch (error) {
-      logger.error('Failed to prepare public tournament share link', { tournamentId, error });
+      logger.error('Failed to read live view status for sharing', { tournamentId, error });
       showErrorToast('Unable to prepare QR share link. Please confirm the tournament is loaded and try again.');
     } finally {
       setIsPreparingShare(false);
+    }
+  };
+
+  const publishAndContinue = async () => {
+    if (!tournamentId || !publishRequest) return;
+    setIsPublishing(true);
+    try {
+      const status = await setLiveViewPublic(tournamentId, true);
+      const { action } = publishRequest;
+      setPublishRequest(null);
+      if (action === 'open') showLiveView(status.path);
+      else showShareQR(status.path);
+    } catch (error) {
+      logger.error('Failed to publish live view', { tournamentId, error });
+      showErrorToast('Unable to publish the live view. Please try again.');
+    } finally {
+      setIsPublishing(false);
     }
   };
 
@@ -194,6 +226,14 @@ export default function TopNav({ firstName }: TopNavProps) {
           </Link>
         ))}
       </SharedTopNav>
+      <PublishLiveViewModal
+        open={publishRequest !== null}
+        tournamentName={publishRequest?.tournamentName ?? ''}
+        busy={isPublishing}
+        publishLabel={publishRequest?.action === 'share' ? 'Publish and share' : 'Publish and open'}
+        onCancel={() => setPublishRequest(null)}
+        onPublish={() => { void publishAndContinue(); }}
+      />
       {tournamentId && activeTournament ? (
         <ShareQRModal
           open={isShareQROpen}

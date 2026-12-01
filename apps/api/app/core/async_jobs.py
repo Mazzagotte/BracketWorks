@@ -4,7 +4,12 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from threading import Lock
 from typing import Any, Callable
+import logging
 import uuid
+
+logger = logging.getLogger(__name__)
+
+GENERIC_JOB_ERROR = "The background operation failed. Check server logs for details."
 
 
 @dataclass
@@ -66,10 +71,19 @@ class AsyncJobStore:
             job.status = "succeeded"
             job.result = result
             job.error = None
-        except Exception:
+        except Exception as exc:
             job.status = "failed"
-            job.error = "The background operation failed. Check server logs for details."
             job.result = None
+            # A request error (4xx) carries a message meant for the user, such as
+            # "Scratch: 7 entries is one short...". Pass it through; log everything else.
+            status_code = getattr(exc, "status_code", None)
+            detail = getattr(exc, "detail", None)
+            if isinstance(status_code, int) and 400 <= status_code < 500 and isinstance(detail, str) and detail:
+                job.error = detail
+                logger.info("Job %s (%s) was refused: %s", job_id, job.job_type, detail)
+            else:
+                job.error = GENERIC_JOB_ERROR
+                logger.exception("Job %s (%s) failed", job_id, job.job_type)
         finally:
             job.completed_at = datetime.now(timezone.utc)
 

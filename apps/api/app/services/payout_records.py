@@ -33,6 +33,7 @@ from .payouts import (
 )
 from .tournament_audit import record_tournament_event
 from .tournament_lifecycle import advance_status
+from app.core.utc import utc_isoformat
 
 logger = logging.getLogger(__name__)
 
@@ -383,7 +384,7 @@ def build_saved_payout_view(db: Session, tournament: models.Tournament, squad_id
     entry_fees = get_entry_fees(db, tournament_id)
     return {
         "calculated": True,
-        "calculated_at": summary.calculated_at.isoformat() if summary.calculated_at else None,
+        "calculated_at": utc_isoformat(summary.calculated_at),
         "is_finalized": bool(summary.is_finalized),
         "scratch_brackets": grouped.get("scratch", []),
         "handicap_brackets": grouped.get("handicap", []),

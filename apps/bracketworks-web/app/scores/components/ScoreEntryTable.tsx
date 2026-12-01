@@ -3,7 +3,8 @@ import { Badge, DataTable, Pagination, SortableHeader } from '@bracketworks/ui'
 import { Player } from '../../lib/types'
 import type { SortConfig } from '../types'
 import type { RowSaveState } from '../types'
-import { calculateTotalScratch, calculateDisplayTotal, validateScore, getPlayerScoreStatus } from '../utils/scoreUtils'
+import { calculateTotalScratch, calculateDisplayTotal, getPlayerScoreStatus } from '../utils/scoreUtils'
+import { ScoreInput, type ScoreField, type ScoreInputHandlers } from './ScoreInput'
 import { handleTableArrowNavigation } from '../../lib/tableKeyboard'
 import styles from './ScoreTable.module.css'
 
@@ -15,7 +16,7 @@ const STATUS_TONE = {
   pending: 'neutral',
 } as const
 
-interface ScoreEntryTableProps {
+interface ScoreEntryTableProps extends Omit<ScoreInputHandlers, 'onUpdateScore'> {
   paginatedItems: Player[]
   filteredPlayers: Player[]
   sortConfig: SortConfig
@@ -43,6 +44,8 @@ export function ScoreEntryTable({
   isScoresLocked,
   onUpdateScore,
   onKeyDown,
+  onCancelPendingSave,
+  onRequestZeroScore,
   currentPage,
   totalPages,
   onPageChange,
@@ -82,6 +85,8 @@ export function ScoreEntryTable({
               isScoresLocked={isScoresLocked}
               onUpdateScore={onUpdateScore}
               onKeyDown={onKeyDown}
+              onCancelPendingSave={onCancelPendingSave}
+              onRequestZeroScore={onRequestZeroScore}
             />
           ))}
         </tbody>
@@ -99,7 +104,7 @@ export function ScoreEntryTable({
   )
 }
 
-interface ScoreEntryRowProps {
+interface ScoreEntryRowProps extends Omit<ScoreInputHandlers, 'onUpdateScore'> {
   player: Player
   saveState: RowSaveState
   isScoresLocked: boolean
@@ -107,7 +112,15 @@ interface ScoreEntryRowProps {
   onKeyDown: (e: React.KeyboardEvent, playerId: number, field: string) => void
 }
 
-function ScoreEntryRow({ player, saveState, isScoresLocked, onUpdateScore, onKeyDown }: ScoreEntryRowProps) {
+function ScoreEntryRow({
+  player,
+  saveState,
+  isScoresLocked,
+  onUpdateScore,
+  onKeyDown,
+  onCancelPendingSave,
+  onRequestZeroScore,
+}: ScoreEntryRowProps) {
   const scoreStatus = getPlayerScoreStatus(player)
   const playerName = `${player.firstName} ${player.lastName}`.trim()
 
@@ -118,27 +131,22 @@ function ScoreEntryRow({ player, saveState, isScoresLocked, onUpdateScore, onKey
       <td data-align="right">{player.average}</td>
 
       {([1, 2, 3] as const).flatMap(g => {
-        const field = `game${g}_scratch` as 'game1_scratch' | 'game2_scratch' | 'game3_scratch'
+        const field = `game${g}_scratch` as ScoreField
         const scratch = player.scores?.[field]
-        const validation = validateScore(scratch)
         return [
           <td key={`${g}-scratch`} data-align="right">
-            <input
-              type="number"
-              inputMode="numeric"
-              min={0}
-              max={300}
-              data-player={player.id}
-              data-field={field}
-              value={scratch ?? ''}
-              onChange={e => onUpdateScore(player.id, field, e.target.value ? Number(e.target.value) : undefined)}
-              onKeyDown={e => onKeyDown(e, player.id, field)}
+            <ScoreInput
+              variant="table"
+              playerId={player.id}
+              field={field}
+              value={scratch}
               disabled={isScoresLocked}
               className={styles.scoreInput}
-              aria-label={`Game ${g} scratch for ${playerName}`}
-              aria-invalid={validation.isValid ? undefined : true}
-              title={validation.isValid ? undefined : validation.message}
-              onFocus={e => e.target.select()}
+              ariaLabel={`Game ${g} scratch for ${playerName}`}
+              onKeyDown={e => onKeyDown(e, player.id, field)}
+              onUpdateScore={onUpdateScore}
+              onCancelPendingSave={onCancelPendingSave}
+              onRequestZeroScore={onRequestZeroScore}
             />
           </td>,
           <td key={`${g}-total`} data-align="right" data-tone="secondary">

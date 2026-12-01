@@ -38,6 +38,7 @@ import styles from './components/BracketsPage.module.css'
 
 // Lazy load heavy components for better initial load performance
 const BracketGenerationModal = lazy(() => import('../components/BracketGenerationModal'))
+const BracketShortfallModal = lazy(() => import('./components/BracketShortfallModal').then(mod => ({ default: mod.BracketShortfallModal })))
 const BracketTreeView = lazy(() => import('./components/BracketTreeView').then(mod => ({ default: mod.BracketTreeView })))
 
 export default function BracketsPage() {
@@ -107,7 +108,11 @@ export default function BracketsPage() {
   const {
     isModalOpen,
     bracketGenerationPromise,
+    pendingShortfalls,
+    isCheckingShortfalls,
     handleGenerateBrackets,
+    handleShortfallConfirm,
+    handleShortfallCancel,
     handleModalClose,
     handleRegenerate,
     resetGenerationModalState,
@@ -236,6 +241,15 @@ export default function BracketsPage() {
 
   return (
     <ErrorBoundary>
+      {pendingShortfalls && (
+        <Suspense fallback={<div role="status">Loading bracket tools...</div>}>
+          <BracketShortfallModal
+            shortfalls={pendingShortfalls}
+            onCancel={handleShortfallCancel}
+            onConfirm={handleShortfallConfirm}
+          />
+        </Suspense>
+      )}
       {isModalOpen && (
         <Suspense fallback={<div role="status">Loading bracket tools...</div>}>
           <BracketGenerationModal
@@ -273,7 +287,7 @@ export default function BracketsPage() {
                 <Button variant="secondary" icon={<BookOpen size={ICON_SIZE.md} aria-hidden="true" />} onClick={() => setIsExplainModalOpen(true)}>
                   Bracket guide
                 </Button>
-                <Button variant="primary" icon={<RefreshCw size={ICON_SIZE.md} aria-hidden="true" />} onClick={handleGenerateBrackets}>
+                <Button variant="primary" icon={<RefreshCw size={ICON_SIZE.md} aria-hidden="true" />} onClick={handleGenerateBrackets} disabled={isCheckingShortfalls}>
                   {totalBracketCount > 0 ? 'Regenerate brackets' : 'Generate brackets'}
                 </Button>
               </>
@@ -292,7 +306,7 @@ export default function BracketsPage() {
                 icon={<Network size={ICON_SIZE['2xl']} aria-hidden="true" />}
                 title="No brackets generated yet"
                 description="Generate brackets to seed matchups from this squad's entries. They update as scores come in."
-                action={<Button variant="primary" onClick={handleGenerateBrackets}>Generate brackets</Button>}
+                action={<Button variant="primary" onClick={handleGenerateBrackets} disabled={isCheckingShortfalls}>Generate brackets</Button>}
               />
             </Card>
           ) : (

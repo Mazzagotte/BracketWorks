@@ -1,0 +1,18 @@
+/* Publish live view warning: content inside the shared Modal. */
+
+.body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.text {
+  margin: 0;
+  font: var(--type-body);
+  color: var(--bw-text-body);
+}
+
+.text strong {
+  font-weight: 600;
+  color: var(--bw-text-title);
+}

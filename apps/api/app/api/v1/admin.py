@@ -10,6 +10,7 @@ from uuid import UUID
 import xml.etree.ElementTree as ET
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Response, UploadFile
+from app.core.utc import utc_isoformat
 from pydantic import BaseModel, Field
 from passlib.context import CryptContext
 from sqlalchemy import MetaData, String, Table, asc, delete, desc, func, inspect, or_, select, text
@@ -220,7 +221,10 @@ def _serialize_value(value: Any):
     if isinstance(value, float):
         return value if math.isfinite(value) else None
 
-    if isinstance(value, (datetime, date)):
+    if isinstance(value, datetime):
+        return utc_isoformat(value)
+
+    if isinstance(value, date):
         return value.isoformat()
 
     if isinstance(value, Decimal):
@@ -1249,7 +1253,7 @@ def get_admin_overview(
             "id": row.id,
             "username": row.username,
             "name": f"{row.first_name} {row.last_name}".strip(),
-            "created_at": row.created_at.isoformat() if row.created_at else None,
+            "created_at": utc_isoformat(row.created_at),
         }
         for row in db.execute(
             select(
@@ -1619,7 +1623,7 @@ def get_admin_tournaments(
                 "location": row.location,
                 "start_date": row.start_date,
                 "end_date": row.end_date,
-                "archived_at": row.archived_at.isoformat() if row.archived_at else None,
+                "archived_at": utc_isoformat(row.archived_at),
                 "archive_reason": row.archive_reason,
                 "owner_username": row.username,
                 "owner_email": row.email,
@@ -1675,7 +1679,7 @@ def get_admin_tournament_details(
         "location": tournament.location,
         "start_date": tournament.start_date,
         "end_date": tournament.end_date,
-        "archived_at": tournament.archived_at.isoformat() if tournament.archived_at else None,
+        "archived_at": utc_isoformat(tournament.archived_at),
         "archive_reason": tournament.archive_reason,
         "counts": {
             "squads": counts["tournament_squads"],
@@ -1850,7 +1854,7 @@ def admin_archive_tournament(
 
     db.commit()
 
-    return {"ok": True, "archived_at": tournament.archived_at.isoformat()}
+    return {"ok": True, "archived_at": utc_isoformat(tournament.archived_at)}
 
 
 @router.post("/tournaments/{tournament_id}/unarchive")
@@ -2081,7 +2085,7 @@ def get_admin_audit_logs(
                 "target_id": row.target_id,
                 "reason": row.reason,
                 "details": row.details,
-                "created_at": row.created_at.isoformat() if row.created_at else None,
+                "created_at": utc_isoformat(row.created_at),
             }
             for row in rows
         ],
@@ -2697,8 +2701,8 @@ def admin_get_changelog(
                 "summary": entry.summary,
                 "sections": entry.sections,
                 "tags": entry.tags,
-                "created_at": entry.created_at.isoformat() if entry.created_at else None,
-                "updated_at": entry.updated_at.isoformat() if entry.updated_at else None,
+                "created_at": utc_isoformat(entry.created_at),
+                "updated_at": utc_isoformat(entry.updated_at),
             }
             for entry in entries
         ]
@@ -2750,7 +2754,7 @@ def admin_create_changelog(
             "summary": entry.summary,
             "sections": entry.sections,
             "tags": entry.tags,
-            "created_at": entry.created_at.isoformat() if entry.created_at else None,
+            "created_at": utc_isoformat(entry.created_at),
         },
     }
 
@@ -2814,7 +2818,7 @@ def admin_update_changelog(
             "summary": entry.summary,
             "sections": entry.sections,
             "tags": entry.tags,
-            "updated_at": entry.updated_at.isoformat() if entry.updated_at else None,
+            "updated_at": utc_isoformat(entry.updated_at),
         },
     }
 

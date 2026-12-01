@@ -153,6 +153,18 @@ export function useDashboardWorkflowModel<TProgramSummary extends ProgramSummary
     }
 
     if (hasGeneratedBrackets) {
+      // Once payouts are calculated, scores are locked: never send the scorer back to score entry.
+      if (hasPayoutSummary || scoresLocked) {
+        return {
+          key: 'finalize-payouts',
+          label: 'Review and finalize payouts',
+          message: 'Payouts have been calculated and are ready for final review.',
+          onClick: onGoPayouts,
+          disabled: isReadOnly,
+          showScoreProgress: false,
+        };
+      }
+
       if (scoreProgress.percent < 100) {
         return {
           key: 'enter-scores',
@@ -164,23 +176,12 @@ export function useDashboardWorkflowModel<TProgramSummary extends ProgramSummary
         };
       }
 
-      if (!hasPayoutSummary) {
-        return {
-          key: 'calculate-payouts',
-          label: 'Calculate payouts',
-          // Calculate payouts lives on the Scores page: it locks scores and saves payouts.
-          message: 'All scores are complete. Calculate payouts on the Scores page to lock scores and save payouts.',
-          onClick: onGoScores,
-          disabled: isReadOnly,
-          showScoreProgress: false,
-        };
-      }
-
       return {
-        key: 'finalize-payouts',
-        label: 'Review and finalize payouts',
-        message: 'Payouts have been calculated and are ready for final review.',
-        onClick: onGoPayouts,
+        key: 'calculate-payouts',
+        label: 'Calculate payouts',
+        // Calculate payouts lives on the Scores page: it locks scores and saves payouts.
+        message: 'All scores are complete. Calculate payouts on the Scores page to lock scores and save payouts.',
+        onClick: onGoScores,
         disabled: isReadOnly,
         showScoreProgress: false,
       };
@@ -254,6 +255,7 @@ export function useDashboardWorkflowModel<TProgramSummary extends ProgramSummary
     payoutsFinalized,
     scoreProgress.entered,
     scoreProgress.percent,
+    scoresLocked,
     squadsLength,
     workflowBlockerSummary,
   ]);

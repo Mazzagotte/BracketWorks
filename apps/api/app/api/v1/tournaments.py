@@ -1,4 +1,5 @@
 import logging
+from typing import Optional
 from fastapi import APIRouter, HTTPException, Depends, Request, Query
 from sqlalchemy import func
 from sqlalchemy.orm import Session
@@ -305,6 +306,7 @@ def list_tournaments(
 @router.get("/bootstrap")
 def get_tournament_bootstrap(
     tournament_id: int,
+    squad_id: Optional[int] = None,
     db: Session = Depends(deps.get_db),
     user = Depends(deps.get_current_user),
 ):
@@ -366,7 +368,11 @@ def get_tournament_bootstrap(
         models.TournamentBracketSettings.tournament_id == tournament_id
     ).first()
 
-    status_squad_id = selected_payload['squad_id'] if selected_payload else None
+    # The dashboard passes the squad it is showing; workflow status is for that squad.
+    if squad_id is not None and squad_id in allowed_squad_ids:
+        status_squad_id = squad_id
+    else:
+        status_squad_id = selected_payload['squad_id'] if selected_payload else None
 
     bracket_snapshot_query = db.query(models.SimpleBracket).filter(
         models.SimpleBracket.tournament_id == tournament_id,

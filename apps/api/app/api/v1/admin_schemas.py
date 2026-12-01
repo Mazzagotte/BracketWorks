@@ -1,4 +1,5 @@
 from datetime import datetime
+from app.core.utc import UTCDateTime
 
 from pydantic import BaseModel
 
@@ -71,8 +72,8 @@ class AdminAnnouncementPayload(BaseModel):
     audience_user_id: int | None = None
     status: str = "draft"
     requires_acknowledgment: bool = False
-    starts_at: datetime | None = None
-    ends_at: datetime | None = None
+    starts_at: UTCDateTime | None = None
+    ends_at: UTCDateTime | None = None
 
 
 class AdminFeedbackUpdatePayload(BaseModel):

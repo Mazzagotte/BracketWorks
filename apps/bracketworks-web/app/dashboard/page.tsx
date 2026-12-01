@@ -57,7 +57,8 @@ import { createDefaultSidePots, hydrateStoredSidePots, normalizeSidePotsSettings
 import { useTournamentOrchestration } from './hooks/useTournamentOrchestration';
 import { useDashboardScoreProgress } from './hooks/useDashboardScoreProgress';
 import { useDashboardWorkflowModel } from './hooks/useDashboardWorkflowModel';
-import { DashboardBoard } from './components/DashboardBoard';
+import { DashboardBoard, type SquadMoney } from './components/DashboardBoard';
+import { useSquadPayoutTotals } from './hooks/useSquadPayoutTotals';
 import { DuplicateTournamentModal } from './components/DuplicateTournamentModal';
 import {
   applyAutoHouse,
@@ -492,6 +493,7 @@ export default function TournamentDashboard() {
           amount_paid?: number;
           total_cost?: number;
           program_entry_counts?: Record<string, number> | null;
+          side_pot_entries?: Record<string, boolean> | null;
         }>;
         bowlers.forEach(bowler => {
           if (typeof bowler.squad_id === 'number') {
@@ -512,6 +514,7 @@ export default function TournamentDashboard() {
             amountPaid: Number(bowler.amount_paid ?? 0),
             totalCost: Number(bowler.total_cost ?? 0),
             programEntryCounts: bowler.program_entry_counts ?? {},
+            sidePotCount: Object.values(bowler.side_pot_entries ?? {}).filter(Boolean).length,
             squad: typeof bowler.squad_id === 'number'
               ? ({ id: bowler.squad_id, date: '', time: '' } as Squad)
               : undefined,
@@ -1010,19 +1013,23 @@ export default function TournamentDashboard() {
 
   const selectedSquad = squads.find(s => s.id === selectedSquadId);
   const enabledSidePotsCount = sidePots.pots.filter(pot => pot.enabled).length;
-  const loadedEntries = summaryPlayers.length > 0 ? summaryPlayers.length : (tournament?.entry_count ?? 0);
+  // The dashboard shows one squad at a time: every count and dollar amount below is for the
+  // selected squad, so it agrees with the Entries, Scores, and Payouts pages for that squad.
+  const statsSummaryPlayers = useMemo(() => {
+    if (selectedSquadId == null) return summaryPlayers;
+    return summaryPlayers.filter(player => player.squad?.id === selectedSquadId);
+  }, [summaryPlayers, selectedSquadId]);
+  const loadedEntries = summaryPlayers.length > 0
+    ? statsSummaryPlayers.length
+    : (selectedSquadId == null ? (tournament?.entry_count ?? 0) : 0);
   const hasLivePlayerData = summaryPlayers.length > 0;
   const isSquadDataSyncing = squads.length > 0 && Object.keys(squadEntryCounts).length === 0;
-  const isEntryDataSyncing = isSquadDataSyncing || (!hasLivePlayerData && loadedEntries > 0);
+  const isEntryDataSyncing = isSquadDataSyncing || (!hasLivePlayerData && (tournament?.entry_count ?? 0) > 0);
   const normalizedPrograms = normalizeBracketPrograms(bracketSettings.bracket_programs, bracketSettings.default_entry_fee);
   const enabledBracketProgramsForSummary = normalizedPrograms.filter(program =>
     program.key === 'handicap' || program.key === 'scratch' || Boolean(program.enabled)
   );
   const activeSquad = selectedSquad ?? squads[0] ?? null;
-  const statsSummaryPlayers = useMemo(() => {
-    if (selectedSquadId == null) return summaryPlayers;
-    return summaryPlayers.filter(player => player.squad?.id === selectedSquadId);
-  }, [summaryPlayers, selectedSquadId]);
   const scoreProgress = useDashboardScoreProgress({
     isDemoDashboard,
     authToken: sessionToken,
@@ -1037,19 +1044,44 @@ export default function TournamentDashboard() {
     bracketSettings.bracket_size,
     bracketSettings.default_entry_fee,
   ), [statsSummaryPlayers, enabledBracketProgramsForSummary, bracketSettings.bracket_size, bracketSettings.default_entry_fee]);
-  const entrySummary = useMemo(() => summarizeEntries(
-    summaryPlayers,
-    enabledBracketProgramsForSummary,
-    bracketSettings.bracket_size,
-    bracketSettings.default_entry_fee,
-  ), [summaryPlayers, enabledBracketProgramsForSummary, bracketSettings.bracket_size, bracketSettings.default_entry_fee]);
-  const expectedBracketCount = entrySummary.programSummaries.reduce((sum, program) => sum + program.expectedBrackets, 0);
-  const grossCollected = Math.max(0, entrySummary.totalRevenue);
-  const houseRetained = Math.max(0, expectedBracketCount * Number(bracketSettings.house_fee_amount || 0));
-  const tournamentProjectedPayout = Math.max(0, grossCollected - houseRetained);
-  const bracketsSold = entrySummary.totalEntries;
-  const unpaidEntriesCount = summaryPlayers.filter(player => Number(player.totalCost || 0) - Number(player.amountPaid || 0) > 0.01).length;
-  const missingAveragesCount = summaryPlayers.filter(player => Number(player.average || 0) <= 0).length;
+  const sidePotFee = Number(sidePots.entry_fee || 0);
+  const sidePotPrize = Number(sidePots.prize_amount || 0);
+  const playerFullCost = useCallback(
+    (player: Player) => Number(player.totalCost || 0) + Number(player.sidePotCount || 0) * sidePotFee,
+    [sidePotFee],
+  );
+  const savedSquadPayouts = useSquadPayoutTotals({
+    tournamentId: isDemoDashboard ? null : (tournament?.id ?? null),
+    squadId: selectedSquadId,
+    hasPayoutSummary: Boolean(workflowStatus?.has_payout_summary),
+  });
+  const squadMoney: SquadMoney = useMemo(() => {
+    const bracketHouseEach = Number(bracketSettings.house_fee_amount || 0);
+    const placedBracketRevenue = statsEntrySummary.programSummaries.reduce(
+      (sum, program) => sum + (program.totalEntries - program.refunds) * Number(program.entry_fee ?? bracketSettings.default_entry_fee ?? 0),
+      0,
+    );
+    const bracketCount = statsEntrySummary.programSummaries.reduce((sum, program) => sum + program.expectedBrackets, 0);
+    const sidePotEntries = statsSummaryPlayers.reduce((sum, player) => sum + Number(player.sidePotCount || 0), 0);
+    const sidePotRevenue = sidePotEntries * sidePotFee;
+    const sidePotHouse = sidePotPrize > 0 ? sidePotEntries * Math.max(0, sidePotFee - sidePotPrize) : 0;
+    const projectedHouse = Math.min(placedBracketRevenue, bracketCount * bracketHouseEach) + sidePotHouse;
+    const expectedRevenue = statsEntrySummary.programSummaries.reduce(
+      (sum, program) => sum + program.revenue,
+      0,
+    ) + sidePotRevenue;
+    return {
+      collected: statsSummaryPlayers.reduce((sum, player) => sum + Number(player.amountPaid || 0), 0),
+      outstanding: statsSummaryPlayers.reduce((sum, player) => sum + Math.max(0, playerFullCost(player) - Number(player.amountPaid || 0)), 0),
+      expectedRevenue,
+      house: savedSquadPayouts ? savedSquadPayouts.house : projectedHouse,
+      prizeFund: savedSquadPayouts ? savedSquadPayouts.prizeFund : Math.max(0, placedBracketRevenue + sidePotRevenue - projectedHouse),
+      isCalculated: savedSquadPayouts !== null,
+    };
+  }, [bracketSettings.default_entry_fee, bracketSettings.house_fee_amount, playerFullCost, savedSquadPayouts, sidePotFee, sidePotPrize, statsEntrySummary.programSummaries, statsSummaryPlayers]);
+  const bracketsSold = statsEntrySummary.totalEntries;
+  const unpaidEntriesCount = statsSummaryPlayers.filter(player => playerFullCost(player) - Number(player.amountPaid || 0) > 0.01).length;
+  const missingAveragesCount = statsSummaryPlayers.filter(player => Number(player.average || 0) <= 0).length;
   const localDuplicatePlayersCount = useMemo(() => {
     const nameCounts = new Map<string, number>();
     summaryPlayers.forEach(player => {
@@ -1059,6 +1091,19 @@ export default function TournamentDashboard() {
     });
     return Array.from(nameCounts.values()).filter(count => count > 1).length;
   }, [summaryPlayers]);
+  // Workflow status (brackets generated, payouts calculated) is per squad: reload it when the squad changes.
+  useEffect(() => {
+    if (!tournament?.id || selectedSquadId == null || isDemoDashboard) return;
+    let active = true;
+    apiClient.get<DashboardTournamentBootstrapResponse>(
+      `/api/v1/tournaments/bootstrap?tournament_id=${tournament.id}&squad_id=${selectedSquadId}`,
+      false,
+    )
+      .then(result => { if (active && result?.workflow_status) setWorkflowStatus(result.workflow_status); })
+      .catch(error => logger.warn('Failed to refresh squad workflow status', { tournamentId: tournament.id, error: getErrorContext(error) }));
+    return () => { active = false; };
+  }, [isDemoDashboard, selectedSquadId, tournament?.id, tournament?.scores_locked]);
+
   const [duplicatePlayersCount, setDuplicatePlayersCount] = useState(localDuplicatePlayersCount);
   useEffect(() => {
     if (!tournament || isDemoDashboard) {
@@ -1286,9 +1331,7 @@ export default function TournamentDashboard() {
                   optionalProgramsSummary={optionalProgramsSummary}
                   enabledSidePotsCount={enabledSidePotsCount}
                   formatUsd={formatUsd}
-                  tournamentProjectedPayout={tournamentProjectedPayout}
-                  grossCollected={grossCollected}
-                  houseRetained={houseRetained}
+                  squadMoney={squadMoney}
                   orderedStatsProgramSummaries={orderedStatsProgramSummaries}
                   continueTournamentActions={continueTournamentActions}
                   manageSetupActions={manageSetupActions}

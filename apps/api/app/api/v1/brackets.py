@@ -16,9 +16,11 @@ from ...core.config import settings
 from ...core.validators import BracketValidation
 from ...core.errors import handle_error, ValidationError
 from ...core.idempotency import IdempotencyReplay, begin_request, complete_request, fail_request
+from ...core.bracket_programs import normalize_bracket_programs
 from ...services.brackets_simple import (
-    generate_bracket_preview, 
-    generate_tournament_brackets, 
+    create_entries_for_program,
+    generate_bracket_preview,
+    generate_tournament_brackets,
     update_match_score,
     validate_all_brackets
 )
@@ -74,6 +76,76 @@ def _current_entries_signature(db: Session, tournament_id: int, squad_id: Option
     return _build_entries_signature(players_query.all())
 
 
+# Programs this many entries short of their next bracket are confirmed with the
+# organizer before generation (use byes or refund the extra entries).
+SHORTFALL_ASK_MAX = 2
+
+
+def bracket_shortfall_plan(entries_count: int, bracket_size: int) -> dict:
+    """What generation produces for one program with and without byes.
+
+    The generator allows at most one BYE per bracket, so byes only add brackets
+    when every bracket can still have at least ``bracket_size - 1`` real entries.
+    """
+    full_brackets = entries_count // bracket_size
+    remainder = entries_count - full_brackets * bracket_size
+    plan: dict = {
+        "entries": entries_count,
+        "short_by": (bracket_size - remainder) if remainder else 0,
+        "without_byes": {"brackets": full_brackets, "byes": 0, "refunds": remainder},
+        "with_byes": None,
+    }
+    if remainder:
+        brackets_with_byes = full_brackets + 1
+        if brackets_with_byes * (bracket_size - 1) <= entries_count:
+            plan["with_byes"] = {
+                "brackets": brackets_with_byes,
+                "byes": brackets_with_byes * bracket_size - entries_count,
+                "refunds": 0,
+            }
+    return plan
+
+
+def _bowler_generation_rows(bowlers: list) -> list[dict]:
+    rows = []
+    for bowler in bowlers:
+        name_parts = (bowler.name or "").split(" ", 1)
+        rows.append({
+            "id": bowler.id,
+            "firstName": name_parts[0] if name_parts else "",
+            "lastName": name_parts[1] if len(name_parts) > 1 else "",
+            "average": bowler.average or 0,
+            "handicap": bowler.handicap_entries or 0,
+            "scratch": bowler.scratch_entries or 0,
+            "division": bowler.division or "Open",
+            "bracket_entries": bowler.bracket_entries or {},
+        })
+    return rows
+
+
+def find_bracket_shortfalls(bowler_rows: list[dict], bracket_programs, bracket_size: int) -> list[dict]:
+    """Programs without byes that are one or two entries short of another bracket."""
+    shortfalls = []
+    for program in normalize_bracket_programs(bracket_programs):
+        if not program.get("enabled", True) or program.get("allow_byes"):
+            continue
+        entries, _skipped = create_entries_for_program(bowler_rows, program)
+        plan = bracket_shortfall_plan(len(entries), bracket_size)
+        if 0 < plan["short_by"] <= SHORTFALL_ASK_MAX:
+            shortfalls.append({"key": program["key"], "name": program["name"], **plan})
+    return shortfalls
+
+
+def _programs_with_byes(bracket_programs, use_byes: list[str]) -> list[dict]:
+    """Bracket programs for one generation run, with byes turned on where the organizer chose."""
+    chosen = {key.strip().lower() for key in use_byes if key and key.strip()}
+    programs = normalize_bracket_programs(bracket_programs)
+    for program in programs:
+        if program["key"] in chosen:
+            program["allow_byes"] = True
+    return programs
+
+
 def detect_bye_misconfiguration_errors(brackets_result: dict, bracket_size: int) -> list[str]:
     """Return user-facing errors when strict BYE program settings are likely misconfigured."""
     errors: list[str] = []
@@ -88,7 +160,7 @@ def detect_bye_misconfiguration_errors(brackets_result: dict, bracket_size: int)
         if entries_count == (bracket_size - 1) and brackets_count == 0 and not allow_byes:
             errors.append(
                 f"{name}: {entries_count} entries is one short of bracket size {bracket_size}. "
-                f"Enable allow_byes for this program to generate a bracket with one BYE."
+                f"Use a bye for {name} or refund these entries before generating."
             )
             continue
 
@@ -226,6 +298,8 @@ def generate_tournament_brackets_endpoint(
     use_experimental: Optional[bool] = Query(None, description="Override experimental optimizer feature flag"),
     experimental_attempts: Optional[int] = Query(None, ge=1, le=8, description="Experimental optimizer seed attempts"),
     seed: Optional[int] = Query(None, description="Optional deterministic seed for bracket generation"),
+    use_byes: list[str] = Query([], description="Programs to fill with byes for this generation"),
+    confirm_shortfall: bool = Query(False, description="Organizer chose how to handle programs short of a bracket"),
     idempotency_key: Optional[str] = Header(None, alias="Idempotency-Key"),
     db: Session = Depends(get_db),
     current_user: models.User = Depends(get_current_user),
@@ -245,6 +319,8 @@ def generate_tournament_brackets_endpoint(
                     "use_experimental": use_experimental,
                     "experimental_attempts": experimental_attempts,
                     "seed": seed,
+                    "use_byes": sorted(use_byes),
+                    "confirm_shortfall": confirm_shortfall,
                 },
                 user_id=getattr(current_user, "id", None),
             )
@@ -398,7 +474,7 @@ def generate_tournament_brackets_endpoint(
             bracket_size=bracket_settings.bracket_size,
             db=db,
             tournament_id=tournament_id,
-            bracket_programs=bracket_settings.bracket_programs,
+            bracket_programs=_programs_with_byes(bracket_settings.bracket_programs, use_byes),
             use_history=True,  # Enable advanced algorithm with history
             seed=seed,
             use_experimental_optimizer=experimental_enabled,
@@ -409,7 +485,7 @@ def generate_tournament_brackets_endpoint(
         # so we can detect true entry changes later (not just player count changes).
         brackets_result["entries_signature"] = _build_entries_signature(bowlers)
 
-        bye_config_errors = detect_bye_misconfiguration_errors(
+        bye_config_errors = [] if confirm_shortfall else detect_bye_misconfiguration_errors(
             brackets_result,
             bracket_settings.bracket_size,
         )
@@ -495,6 +571,34 @@ def generate_tournament_brackets_endpoint(
         raise HTTPException(status_code=500, detail="Unable to generate brackets")
 
 
+@router.get("/shortfalls/{tournament_id}")
+def get_bracket_shortfalls(
+    tournament_id: int,
+    squad_id: Optional[int] = None,
+    db: Session = Depends(get_db),
+    current_user: models.User = Depends(get_current_user),
+):
+    """Programs one or two entries short of a bracket, checked before generating.
+
+    The Brackets page asks the organizer to use byes or refund the extra entries
+    for each one, then passes the choice to generation.
+    """
+    verify_owned_tournament_access(db, tournament_id, current_user, permission="view")
+    bracket_settings = db.query(models.BracketSettings).filter(
+        models.BracketSettings.tournament_id == tournament_id
+    ).first()
+    if not bracket_settings or not bracket_settings.bracket_size:
+        return {"bracket_size": None, "shortfalls": []}
+    bowlers_query = db.query(models.Bowler).filter(models.Bowler.tournament_id == tournament_id)
+    if squad_id:
+        bowlers_query = bowlers_query.filter(models.Bowler.squad_id == squad_id)
+    rows = _bowler_generation_rows(bowlers_query.all())
+    return {
+        "bracket_size": bracket_settings.bracket_size,
+        "shortfalls": find_bracket_shortfalls(rows, bracket_settings.bracket_programs, bracket_settings.bracket_size),
+    }
+
+
 @router.post("/generate-multiple-async")
 def generate_tournament_brackets_async(
     background_tasks: BackgroundTasks,
@@ -504,6 +608,8 @@ def generate_tournament_brackets_async(
     use_experimental: Optional[bool] = Query(None),
     experimental_attempts: Optional[int] = Query(None, ge=1, le=8),
     seed: Optional[int] = Query(None),
+    use_byes: list[str] = Query([]),
+    confirm_shortfall: bool = Query(False),
     db: Session = Depends(get_db),
     current_user: models.User = Depends(get_current_user),
 ):
@@ -529,6 +635,8 @@ def generate_tournament_brackets_async(
                 use_experimental=use_experimental,
                 experimental_attempts=experimental_attempts,
                 seed=seed,
+                use_byes=use_byes,
+                confirm_shortfall=confirm_shortfall,
                 idempotency_key=None,
                 db=db,
                 current_user=actor_user,

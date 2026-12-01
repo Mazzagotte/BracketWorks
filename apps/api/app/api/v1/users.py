@@ -1,4 +1,5 @@
 from fastapi import BackgroundTasks, Request, Response, status, APIRouter, Depends, HTTPException
+from app.core.utc import utc_isoformat
 from fastapi.security import OAuth2PasswordRequestForm
 from sqlalchemy.orm import Session
 from sqlalchemy import or_, select
@@ -606,7 +607,7 @@ def change_my_password(
 
 def _portable_value(value):
     if isinstance(value, datetime):
-        return value.isoformat()
+        return utc_isoformat(value)
     return value
 
 
