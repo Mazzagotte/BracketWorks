@@ -70,7 +70,7 @@ def _configure_and_seed_for_brackets(client: TestClient, headers: dict[str, str]
         assert bowler_response.status_code == 200, bowler_response.text
 
     generate = client.post(
-        f"/api/v1/brackets/generate-multiple?tournament_id={tournament_id}&squad_id={squad_id}",
+        f"/api/v1/brackets/generate-multiple?include_owing=true&tournament_id={tournament_id}&squad_id={squad_id}",
         headers=headers,
     )
     assert generate.status_code == 200, generate.text
@@ -322,7 +322,7 @@ def test_saved_payouts_include_backend_side_pot_accounting(api_client: TestClien
     assert player2 is not None
 
     generate = api_client.post(
-        f"/api/v1/brackets/generate-multiple?tournament_id={tournament['id']}&squad_id={squad['id']}",
+        f"/api/v1/brackets/generate-multiple?include_owing=true&tournament_id={tournament['id']}&squad_id={squad['id']}",
         headers=auth_identity.headers,
     )
     assert generate.status_code == 200, generate.text
@@ -433,7 +433,7 @@ def test_payout_side_pot_tie_splits_pot_without_legacy_winner(api_client: TestCl
     assert player2 is not None
 
     generate = api_client.post(
-        f"/api/v1/brackets/generate-multiple?tournament_id={tournament['id']}&squad_id={squad['id']}",
+        f"/api/v1/brackets/generate-multiple?include_owing=true&tournament_id={tournament['id']}&squad_id={squad['id']}",
         headers=auth_identity.headers,
     )
     assert generate.status_code == 200, generate.text
@@ -542,7 +542,7 @@ def test_payout_side_pot_series_stays_pending_until_all_scores_complete(api_clie
     assert player2 is not None
 
     generate = api_client.post(
-        f"/api/v1/brackets/generate-multiple?tournament_id={tournament['id']}&squad_id={squad['id']}",
+        f"/api/v1/brackets/generate-multiple?include_owing=true&tournament_id={tournament['id']}&squad_id={squad['id']}",
         headers=auth_identity.headers,
     )
     assert generate.status_code == 200, generate.text

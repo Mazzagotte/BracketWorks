@@ -13,6 +13,8 @@ function buildArgs(overrides: Partial<Parameters<typeof useBracketGenerationFlow
   const addToast = vi.fn()
   const reloadAfterGeneration = vi.fn()
   const fetchShortfalls = vi.fn().mockResolvedValue([])
+  const fetchOwing = vi.fn().mockResolvedValue([])
+  const leaveOut = vi.fn().mockResolvedValue(undefined)
 
   return {
     selectedTournament: tournament,
@@ -21,6 +23,8 @@ function buildArgs(overrides: Partial<Parameters<typeof useBracketGenerationFlow
     addToast,
     reloadAfterGeneration,
     fetchShortfalls,
+    fetchOwing,
+    leaveOut,
     ...overrides,
   }
 }
@@ -162,13 +166,13 @@ describe('useBracketGenerationFlow', () => {
     })
 
     expect(result.current.pendingShortfalls).toBeNull()
-    expect(args.generateTournamentBrackets).toHaveBeenCalledWith(1, 7, 8, true, true, 'experimental', { useByes: ['scratch'] })
+    expect(args.generateTournamentBrackets).toHaveBeenCalledWith(1, 7, 8, true, true, 'experimental', { useByes: ['scratch'], confirmShortfall: true, includeOwing: false })
 
     // Regenerate from the results dialog reuses the same answer.
     await act(async () => {
       result.current.handleRegenerate()
     })
-    expect(args.generateTournamentBrackets).toHaveBeenLastCalledWith(1, 7, 8, true, true, 'experimental', { useByes: ['scratch'] })
+    expect(args.generateTournamentBrackets).toHaveBeenLastCalledWith(1, 7, 8, true, true, 'experimental', { useByes: ['scratch'], confirmShortfall: true, includeOwing: false })
   })
 
   it('cancelling the shortfall popup generates nothing', async () => {
@@ -189,4 +193,62 @@ describe('useBracketGenerationFlow', () => {
     expect(result.current.pendingShortfalls).toBeNull()
     expect(args.generateTournamentBrackets).not.toHaveBeenCalled()
   })
+
+  it('asks about bowlers who owe first, leaves out the chosen ones, then generates', async () => {
+    const owing = [{
+      player_id: 42, full_name: 'Jill QA-Jones', bracket_cost: 10, side_pot_cost: 5, total_due: 15,
+      amount_paid: 0, balance: 15, status: 'due' as const, bracket_entries: 2, side_pots_entered: ['High Game Handicap'],
+    }]
+    const args = buildArgs({ fetchOwing: vi.fn().mockResolvedValue(owing) })
+    const { result } = renderHook(() => useBracketGenerationFlow(args))
+
+    await act(async () => {
+      result.current.handleGenerateBrackets()
+    })
+    expect(result.current.pendingOwing).toEqual(owing)
+    expect(args.generateTournamentBrackets).not.toHaveBeenCalled()
+
+    await act(async () => {
+      result.current.handleOwingConfirm([42])
+    })
+
+    expect(args.leaveOut).toHaveBeenCalledWith(1, [42])
+    expect(result.current.pendingOwing).toBeNull()
+    expect(args.generateTournamentBrackets).toHaveBeenCalledWith(
+      1, 7, 8, true, true, 'experimental', { useByes: [], confirmShortfall: false, includeOwing: true },
+    )
+  })
+
+  it('carries the owing decision into the shortfall step', async () => {
+    const owing = [{
+      player_id: 9, full_name: 'Kurt QA-King', bracket_cost: 10, side_pot_cost: 10, total_due: 20,
+      amount_paid: 5, balance: 15, status: 'partial' as const, bracket_entries: 2, side_pots_entered: [],
+    }]
+    const shortfall = {
+      key: 'scratch', name: 'Scratch', entries: 7, short_by: 1,
+      without_byes: { brackets: 0, byes: 0, refunds: 7 }, with_byes: { brackets: 1, byes: 1, refunds: 0 },
+    }
+    const args = buildArgs({
+      fetchOwing: vi.fn().mockResolvedValue(owing),
+      fetchShortfalls: vi.fn().mockResolvedValue([shortfall]),
+    })
+    const { result } = renderHook(() => useBracketGenerationFlow(args))
+
+    await act(async () => {
+      result.current.handleGenerateBrackets()
+    })
+    await act(async () => {
+      result.current.handleOwingConfirm([])
+    })
+    expect(args.leaveOut).not.toHaveBeenCalled()
+    expect(result.current.pendingShortfalls).toEqual([shortfall])
+
+    await act(async () => {
+      result.current.handleShortfallConfirm({ useByes: ['scratch'] })
+    })
+    expect(args.generateTournamentBrackets).toHaveBeenCalledWith(
+      1, 7, 8, true, true, 'experimental', { useByes: ['scratch'], confirmShortfall: true, includeOwing: true },
+    )
+  })
 })
+

@@ -46,6 +46,8 @@ export interface PayoutSummary {
   scratch_brackets: BracketPayout[]
   handicap_brackets: BracketPayout[]
   winners_by_bracket: Winner[]
+  /** Bowlers in the squad who owe money (positive) or have a credit (negative), by player id. */
+  balances_by_player?: Record<string, number>
   side_pots?: {
     tournament_id: number
     squad_id: number | null

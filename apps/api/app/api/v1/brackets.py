@@ -24,6 +24,7 @@ from ...services.brackets_simple import (
     update_match_score,
     validate_all_brackets
 )
+from ...services.bowler_balances import player_balances
 from ...services.tournament_access import verify_owned_tournament_access
 from ...services.tournament_audit import record_tournament_event
 from ...services.tournament_lifecycle import advance_status
@@ -300,6 +301,7 @@ def generate_tournament_brackets_endpoint(
     seed: Optional[int] = Query(None, description="Optional deterministic seed for bracket generation"),
     use_byes: list[str] = Query([], description="Programs to fill with byes for this generation"),
     confirm_shortfall: bool = Query(False, description="Organizer chose how to handle programs short of a bracket"),
+    include_owing: bool = Query(False, description="Organizer chose to include bowlers who still owe money"),
     idempotency_key: Optional[str] = Header(None, alias="Idempotency-Key"),
     db: Session = Depends(get_db),
     current_user: models.User = Depends(get_current_user),
@@ -321,6 +323,7 @@ def generate_tournament_brackets_endpoint(
                     "seed": seed,
                     "use_byes": sorted(use_byes),
                     "confirm_shortfall": confirm_shortfall,
+                    "include_owing": include_owing,
                 },
                 user_id=getattr(current_user, "id", None),
             )
@@ -385,6 +388,20 @@ def generate_tournament_brackets_endpoint(
             bowlers_query = bowlers_query.filter(models.Bowler.squad_id == squad_id)
         
         bowlers = bowlers_query.all()
+
+        # Bowlers who still owe money stay out of brackets unless the director chose to include them.
+        if bowlers and not include_owing:
+            owing = [
+                item for item in player_balances(db, tournament_id, players=bowlers)
+                if item.balance > 0.009 and item.bracket_entries > 0
+            ]
+            if owing:
+                names = ", ".join(item.full_name for item in owing[:5]) + (" and others" if len(owing) > 5 else "")
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"{len(owing)} {'bowler owes' if len(owing) == 1 else 'bowlers owe'} money ({names}). "
+                           "Choose to include them or leave them out before generating.",
+                )
         
         if not bowlers:
             logger.info(
@@ -610,6 +627,7 @@ def generate_tournament_brackets_async(
     seed: Optional[int] = Query(None),
     use_byes: list[str] = Query([]),
     confirm_shortfall: bool = Query(False),
+    include_owing: bool = Query(False),
     db: Session = Depends(get_db),
     current_user: models.User = Depends(get_current_user),
 ):
@@ -637,6 +655,7 @@ def generate_tournament_brackets_async(
                 seed=seed,
                 use_byes=use_byes,
                 confirm_shortfall=confirm_shortfall,
+                include_owing=include_owing,
                 idempotency_key=None,
                 db=db,
                 current_user=actor_user,

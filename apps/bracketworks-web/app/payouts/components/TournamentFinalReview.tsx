@@ -34,6 +34,12 @@ interface Reconciliation {
     house_retained: number
     refunds_owed?: number
     difference: number
+    owed_by_bowlers?: number
+    owing_bowlers?: number
+    credits_to_refund?: number
+    credit_bowlers?: number
+    /** What's left after money still owed and credits are accounted for. Blocks finalizing. */
+    unexplained_difference?: number
   }
   public_results_ready: boolean
   blocking_errors: string[]
@@ -198,7 +204,22 @@ export default function TournamentFinalReview({ tournamentId, tournamentName, sq
             {review.payouts.refunds_owed ? (
               <div><dt>Refunds owed to bowlers</dt><dd>{formatCurrency(review.payouts.refunds_owed)}</dd></div>
             ) : null}
-            <div><dt>Difference</dt><dd className={styles.moneyEmphasis}>{formatCurrency(review.payouts.difference)}</dd></div>
+            {review.payouts.owed_by_bowlers ? (
+              <div>
+                <dt>Still owed by {review.payouts.owing_bowlers === 1 ? '1 bowler' : `${review.payouts.owing_bowlers} bowlers`}</dt>
+                <dd>{formatCurrency(review.payouts.owed_by_bowlers)}</dd>
+              </div>
+            ) : null}
+            {review.payouts.credits_to_refund ? (
+              <div>
+                <dt>Credits to refund ({review.payouts.credit_bowlers === 1 ? '1 bowler' : `${review.payouts.credit_bowlers} bowlers`})</dt>
+                <dd>{formatCurrency(review.payouts.credits_to_refund)}</dd>
+              </div>
+            ) : null}
+            <div>
+              <dt>Unexplained difference</dt>
+              <dd className={styles.moneyEmphasis}>{formatCurrency(review.payouts.unexplained_difference ?? review.payouts.difference)}</dd>
+            </div>
           </dl>
 
           {review.blocking_errors.length > 0 ? (

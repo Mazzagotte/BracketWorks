@@ -12,6 +12,7 @@ from ..deps import get_current_user, get_db
 from ...core import models, schemas
 from ...core.handicap import calculate_handicap_pins
 from ...core.bracket_programs import normalize_bowler_bracket_entries, normalize_bracket_programs, normalize_division
+from ...services.bowler_balances import BalanceCalculator, balance_totals, player_balances
 from ...services.payouts import reset_payouts_if_needed
 from ...services.tournament_audit import record_tournament_event
 from ...services.tournament_access import require_tournament_permission
@@ -207,6 +208,7 @@ def list_bowlers(
     # Pre-compute normalized programs once — avoids O(N) normalize_bracket_programs calls
     normalized_programs = normalize_bracket_programs(bracket_programs, default_entry_fee)
     program_map = {p["key"]: p for p in normalized_programs}
+    balance_calculator = BalanceCalculator(db, tournament_id) if tournament_id else None
 
     result = []
     for player, profile_usbc_number in players:
@@ -249,8 +251,18 @@ def list_bowlers(
                 or player.usbc_number
             ),
             "amount_paid": player.amount_paid,
+            # Bracket entries only (kept for existing clients).
             "total_cost": total_cost
         }
+        if balance_calculator is not None:
+            # Brackets plus side pots, and what is still owed (negative = credit to refund).
+            balance = balance_calculator.for_player(player)
+            player_dict.update({
+                "side_pot_cost": balance.side_pot_cost,
+                "total_due": balance.total_due,
+                "balance": balance.balance,
+                "payment_status": balance.status,
+            })
         result.append(player_dict)
     return result
 
@@ -728,6 +740,79 @@ def bulk_update_bowlers(
 
 
 # PATCH endpoint to update bowler fields — single UPDATE statement, no extra SELECT
+class LeaveOutRequest(BaseModel):
+    tournament_id: int
+    player_ids: List[int] = Field(min_length=1, max_length=500)
+
+
+@router.get("/balances")
+def list_bowler_balances(
+    tournament_id: int,
+    squad_id: int | None = None,
+    owing_only: bool = False,
+    db: Session = Depends(get_db),
+    current_user: models.User = Depends(get_current_user),
+):
+    """What each bowler owes (brackets plus side pots). Used before generating brackets."""
+    require_tournament_permission(db, tournament_id, current_user, "view")
+    balances = player_balances(db, tournament_id, squad_id)
+    rows = [item for item in balances if item.balance > 0.009] if owing_only else balances
+    return {"bowlers": [item.as_dict() for item in rows], "totals": balance_totals(balances)}
+
+
+@router.post("/leave-out")
+def leave_out_bowlers(
+    payload: LeaveOutRequest,
+    db: Session = Depends(get_db),
+    current_user: models.User = Depends(get_current_user),
+):
+    """Take bowlers out of brackets and side pots (the director's "Leave out" choice).
+
+    Their bracket and side pot entries are cleared, so they no longer owe for them. Money
+    they already paid shows as a credit to refund.
+    """
+    tournament = require_tournament_permission(db, payload.tournament_id, current_user, "manage_entries")
+    if tournament.scores_locked:
+        raise HTTPException(status_code=423, detail="Scores are locked. Unlock scores with a reason before changing entries.")
+    players = db.query(models.TournamentPlayer).filter(
+        models.TournamentPlayer.tournament_id == payload.tournament_id,
+        models.TournamentPlayer.id.in_(payload.player_ids),
+    ).all()
+    if len(players) != len(set(payload.player_ids)):
+        raise HTTPException(status_code=404, detail="One or more bowlers were not found in this tournament")
+
+    squads_changed = set()
+    for player in players:
+        before_values = {
+            "program_entry_counts": dict(player.program_entry_counts or {}),
+            "handicap_entry_count": player.handicap_entry_count,
+            "scratch_entry_count": player.scratch_entry_count,
+            "side_pot_entries": dict(player.side_pot_entries or {}),
+        }
+        player.program_entry_counts = {key: 0 for key in (player.program_entry_counts or {})}
+        player.handicap_entry_count = 0
+        player.scratch_entry_count = 0
+        player.side_pot_entries = {key: False for key in (player.side_pot_entries or {})}
+        squads_changed.add(player.squad_id)
+        record_tournament_event(
+            db,
+            tournament_id=payload.tournament_id,
+            event_type="player.left_out",
+            user=current_user,
+            summary=f"Left {player.full_name} out of brackets and side pots (balance due)",
+            before_values=before_values,
+            after_values={"program_entry_counts": player.program_entry_counts, "side_pot_entries": player.side_pot_entries},
+            entity_type="player",
+            entity_id=player.id,
+        )
+    db.flush()
+    for squad_id in squads_changed:
+        reset_payouts_if_needed(db, payload.tournament_id, squad_id)
+    db.commit()
+    balances = player_balances(db, payload.tournament_id, players=players)
+    return {"bowlers": [item.as_dict() for item in balances]}
+
+
 @router.patch("/{bowler_id}")
 def update_bowler(
     bowler_id: int,

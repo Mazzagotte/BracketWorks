@@ -288,3 +288,24 @@ def test_async_job_reports_request_errors_to_the_user():
 
     store.run(job.job_id, refuse)
     assert store.get(job.job_id).error == "Scratch: 7 entries is one short of bracket size 8."
+
+
+def test_generation_asks_about_bowlers_who_owe(api_client: TestClient, auth_identity):
+    tournament = _create_tournament(api_client, auth_identity.headers, name="Owing")
+    squad = _create_squad(api_client, auth_identity.headers, tournament["id"])
+    _configure_brackets(api_client, auth_identity.headers, tournament["id"], allow_byes=False)
+    bowlers = _create_bowlers(api_client, auth_identity.headers, tournament["id"], squad["id"], 8)
+    unpaid = api_client.patch(
+        f"/api/v1/bowlers/{bowlers[0]['id']}", headers=auth_identity.headers, json={"amount_paid": 5},
+    )
+    assert unpaid.status_code == 200, unpaid.text
+
+    refused = _generate(api_client, auth_identity.headers, tournament["id"], squad["id"])
+    assert refused.status_code == 400
+    assert "1 bowler owes money (Bowler 1)" in refused.json()["detail"]
+
+    included = api_client.post(
+        f"/api/v1/brackets/generate-multiple?tournament_id={tournament['id']}&squad_id={squad['id']}&include_owing=true",
+        headers=auth_identity.headers,
+    )
+    assert included.status_code == 200, included.text

@@ -47,9 +47,10 @@ def test_finalize_requires_payouts_and_locks_tournament(api_client, db_session, 
     squad = models.TournamentSquad(tournament_id=tournament.id, date="2026-08-21", time="6:00 PM")
     db_session.add(squad)
     db_session.flush()
+    db_session.add(models.TournamentBracketSettings(tournament_id=tournament.id, bracket_size=8, default_entry_fee=100))
     player = models.TournamentPlayer(
         tournament_id=tournament.id, squad_id=squad.id, user_id=auth_identity.user.id,
-        full_name="Final Bowler", average=180, amount_paid=100,
+        full_name="Final Bowler", average=180, amount_paid=100, scratch_entry_count=1,
     )
     db_session.add(player)
     db_session.flush()

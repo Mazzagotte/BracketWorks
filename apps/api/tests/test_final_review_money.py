@@ -50,7 +50,7 @@ def _squad(client: TestClient, headers: dict, db_session, tournament_id: int, sq
         if side_pot_entries:
             body["side_pot_entries"] = side_pot_entries
         assert client.post("/api/v1/bowlers", headers=headers, json=body).status_code == 200
-    generated = client.post(f"/api/v1/brackets/generate-multiple?tournament_id={tournament_id}&squad_id={squad_id}", headers=headers)
+    generated = client.post(f"/api/v1/brackets/generate-multiple?include_owing=true&tournament_id={tournament_id}&squad_id={squad_id}", headers=headers)
     assert generated.status_code == 200, generated.text
     players = db_session.query(models.TournamentPlayer).filter_by(tournament_id=tournament_id, squad_id=squad_id).all()
     for index, player in enumerate(players):

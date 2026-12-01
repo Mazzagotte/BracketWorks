@@ -301,6 +301,7 @@ export default function PayoutsPage() {
             paidKeys={paidKeys}
             expandedKeys={expandedKeys}
             sidePotByPlayer={sidePotByPlayer}
+            balancesByPlayer={payoutData?.balances_by_player ?? {}}
             onToggleExpanded={toggleExpanded}
             onTogglePaid={togglePaid}
             onClearSearch={clearSearch}

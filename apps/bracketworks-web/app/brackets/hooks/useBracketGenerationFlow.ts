@@ -1,5 +1,13 @@
 import { useCallback, useRef, useState } from 'react'
-import { BracketPreview, BracketShortfall, BracketShortfallChoice, fetchBracketShortfalls } from '../../hooks/useBrackets'
+import {
+  BracketPreview,
+  BracketShortfall,
+  BracketShortfallChoice,
+  OwingBowler,
+  fetchBracketShortfalls,
+  fetchOwingBowlers,
+  leaveOutBowlers,
+} from '../../hooks/useBrackets'
 import { Squad, Tournament } from '../../lib/types'
 import { logger } from '../../lib/logger'
 
@@ -21,6 +29,10 @@ type UseBracketGenerationFlowArgs = {
   reloadAfterGeneration: () => void
   /** Programs one or two entries short of a bracket. Injectable for tests. */
   fetchShortfalls?: (tournamentId: number, squadId?: number) => Promise<BracketShortfall[]>
+  /** Bowlers who still owe money. Injectable for tests. */
+  fetchOwing?: (tournamentId: number, squadId?: number) => Promise<OwingBowler[]>
+  /** Applies the director's "Leave out" choices. Injectable for tests. */
+  leaveOut?: (tournamentId: number, playerIds: number[]) => Promise<void>
 }
 
 type UseBracketGenerationFlowResult = {
@@ -28,8 +40,13 @@ type UseBracketGenerationFlowResult = {
   bracketGenerationPromise: Promise<BracketPreview> | null
   /** Set while the "brackets are short" popup is waiting for the organizer. */
   pendingShortfalls: BracketShortfall[] | null
+  /** Set while the "bowlers still owe" popup is waiting for the director. */
+  pendingOwing: OwingBowler[] | null
   isCheckingShortfalls: boolean
+  isApplyingOwingChoice: boolean
   handleGenerateBrackets: () => void
+  handleOwingConfirm: (leaveOutIds: number[]) => void
+  handleOwingCancel: () => void
   handleShortfallConfirm: (choice: BracketShortfallChoice) => void
   handleShortfallCancel: () => void
   handleModalClose: () => void
@@ -44,11 +61,17 @@ export function useBracketGenerationFlow({
   addToast,
   reloadAfterGeneration,
   fetchShortfalls = fetchBracketShortfalls,
+  fetchOwing = fetchOwingBowlers,
+  leaveOut = leaveOutBowlers,
 }: UseBracketGenerationFlowArgs): UseBracketGenerationFlowResult {
   const [isModalOpen, setIsModalOpen] = useState(false)
   const [bracketGenerationPromise, setBracketGenerationPromise] = useState<Promise<BracketPreview> | null>(null)
   const [pendingShortfalls, setPendingShortfalls] = useState<BracketShortfall[] | null>(null)
   const [isCheckingShortfalls, setIsCheckingShortfalls] = useState(false)
+  const [pendingOwing, setPendingOwing] = useState<OwingBowler[] | null>(null)
+  const [isApplyingOwingChoice, setIsApplyingOwingChoice] = useState(false)
+  // Whether the director already decided about bowlers who owe, carried into generation.
+  const includeOwingRef = useRef(false)
   // "Regenerate" from the results dialog reuses the answer the organizer just gave.
   const lastChoiceRef = useRef<BracketShortfallChoice | undefined>(undefined)
 
@@ -77,6 +100,29 @@ export function useBracketGenerationFlow({
     setIsModalOpen(true)
   }, [addToast, generateTournamentBrackets, selectedSquad, selectedTournament])
 
+  const ownChoice = useCallback((): BracketShortfallChoice | undefined => (
+    includeOwingRef.current ? { useByes: [], confirmShortfall: false, includeOwing: true } : undefined
+  ), [])
+
+  const checkShortfallsThenGenerate = useCallback(() => {
+    if (!selectedTournament || !selectedSquad) return
+    setIsCheckingShortfalls(true)
+    void fetchShortfalls(selectedTournament.id, selectedSquad.id)
+      .then(shortfalls => {
+        if (shortfalls.length > 0) {
+          setPendingShortfalls(shortfalls)
+          return
+        }
+        startBracketGeneration(ownChoice())
+      })
+      .catch(error => {
+        // The server still refuses a one-short program with a clear message.
+        logger.warn('Bracket shortfall check failed; generating without it', { error })
+        startBracketGeneration(ownChoice())
+      })
+      .finally(() => setIsCheckingShortfalls(false))
+  }, [fetchShortfalls, ownChoice, selectedSquad, selectedTournament, startBracketGeneration])
+
   const handleGenerateBrackets = useCallback(() => {
     if (!selectedTournament) {
       addToast({
@@ -96,27 +142,50 @@ export function useBracketGenerationFlow({
       return
     }
 
-    // Ask first when a program is one or two entries short of another bracket.
+    // 1. Bowlers who still owe money: the director includes or leaves out each one.
+    // 2. Programs one or two entries short of another bracket: byes or refunds.
     setIsCheckingShortfalls(true)
-    void fetchShortfalls(selectedTournament.id, selectedSquad.id)
-      .then(shortfalls => {
-        if (shortfalls.length > 0) {
-          setPendingShortfalls(shortfalls)
+    includeOwingRef.current = false
+    void fetchOwing(selectedTournament.id, selectedSquad.id)
+      .then(owing => {
+        if (owing.length > 0) {
+          setPendingOwing(owing)
+          setIsCheckingShortfalls(false)
           return
         }
-        startBracketGeneration()
+        checkShortfallsThenGenerate()
       })
       .catch(error => {
-        // The server still refuses a one-short program with a clear message.
-        logger.warn('Bracket shortfall check failed; generating without it', { error })
-        startBracketGeneration()
+        // The server still refuses to generate while bowlers owe, with a clear message.
+        logger.warn('Owing bowlers check failed; continuing', { error })
+        checkShortfallsThenGenerate()
       })
-      .finally(() => setIsCheckingShortfalls(false))
-  }, [addToast, fetchShortfalls, selectedSquad, selectedTournament, startBracketGeneration])
+  }, [addToast, checkShortfallsThenGenerate, fetchOwing, selectedSquad, selectedTournament])
+
+  const handleOwingConfirm = useCallback((leaveOutIds: number[]) => {
+    if (!selectedTournament) return
+    setIsApplyingOwingChoice(true)
+    const applyChoice = leaveOutIds.length > 0 ? leaveOut(selectedTournament.id, leaveOutIds) : Promise.resolve()
+    void applyChoice
+      .then(() => {
+        includeOwingRef.current = true
+        setPendingOwing(null)
+        checkShortfallsThenGenerate()
+      })
+      .catch(error => {
+        logger.error('Leaving bowlers out failed', { error })
+        addToast({ type: 'error', message: 'Unable to leave those bowlers out. Please try again.', duration: 5000 })
+      })
+      .finally(() => setIsApplyingOwingChoice(false))
+  }, [addToast, checkShortfallsThenGenerate, leaveOut, selectedTournament])
+
+  const handleOwingCancel = useCallback(() => {
+    setPendingOwing(null)
+  }, [])
 
   const handleShortfallConfirm = useCallback((choice: BracketShortfallChoice) => {
     setPendingShortfalls(null)
-    startBracketGeneration(choice)
+    startBracketGeneration({ ...choice, confirmShortfall: true, includeOwing: includeOwingRef.current })
   }, [startBracketGeneration])
 
   const handleShortfallCancel = useCallback(() => {
@@ -137,14 +206,19 @@ export function useBracketGenerationFlow({
     setIsModalOpen(false)
     setBracketGenerationPromise(null)
     setPendingShortfalls(null)
+    setPendingOwing(null)
   }, [])
 
   return {
     isModalOpen,
     bracketGenerationPromise,
     pendingShortfalls,
+    pendingOwing,
     isCheckingShortfalls,
+    isApplyingOwingChoice,
     handleGenerateBrackets,
+    handleOwingConfirm,
+    handleOwingCancel,
     handleShortfallConfirm,
     handleShortfallCancel,
     handleModalClose,

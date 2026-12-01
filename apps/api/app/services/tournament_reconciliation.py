@@ -7,6 +7,7 @@ from sqlalchemy.orm import Session
 
 from ..core import models
 from ..core.money import money_decimal, money_float
+from .bowler_balances import balance_totals, player_balances
 from .payout_records import get_entry_fees
 from .side_pots import calculate_side_pot_accounting
 
@@ -51,7 +52,10 @@ def build_final_reconciliation(db: Session, tournament_id: int) -> dict:
     players = db.query(models.TournamentPlayer).filter(models.TournamentPlayer.tournament_id == tournament_id).all()
     entry_count = len(players)
     missing_averages = sum(1 for player in players if not player.average or player.average <= 0)
-    unpaid_entries = sum(1 for player in players if money_decimal(player.amount_paid) <= 0)
+    # Brackets plus side pots, so partial payments and overpayments are counted too.
+    balances = player_balances(db, tournament_id, players=players)
+    money_owed = balance_totals(balances)
+    unpaid_entries = money_owed["owing_count"]
     resolved_pairs = {
         tuple(sorted((row.left_player_id, row.right_player_id)))
         for row in db.query(models.DuplicatePlayerResolution).filter_by(tournament_id=tournament_id).all()
@@ -108,26 +112,43 @@ def build_final_reconciliation(db: Session, tournament_id: int) -> dict:
     side_pot_payouts_decimal = money_decimal(side_pots.get("total_pool"))
     expected_payout_decimal = bracket_payouts_decimal + side_pot_payouts_decimal
     difference_decimal = collected_decimal - expected_payout_decimal - house_retained_decimal - refunds_owed_decimal
+    # Money still owed lowers what was collected; credits raise it. Whatever is left over
+    # after those two is a real mismatch between collections and payouts.
+    owed_decimal = money_decimal(money_owed["owed"])
+    credits_decimal = money_decimal(money_owed["credits"])
+    unexplained_decimal = difference_decimal + owed_decimal - credits_decimal
     collected = money_float(collected_decimal)
     bracket_payouts = money_float(bracket_payouts_decimal)
     house_retained = money_float(house_retained_decimal)
     side_pot_payouts = money_float(side_pot_payouts_decimal)
     expected_payout = money_float(expected_payout_decimal)
     difference = money_float(difference_decimal)
+    unexplained = money_float(unexplained_decimal)
     refunds_owed = money_float(refunds_owed_decimal)
 
     blocking_errors: list[str] = []
     warnings: list[str] = []
     if entry_count == 0: blocking_errors.append("No tournament entries")
     if missing_averages: blocking_errors.append(f"{missing_averages} missing averages")
-    if unpaid_entries: warnings.append(f"{unpaid_entries} unpaid entries")
+    if unpaid_entries:
+        warnings.append(
+            f"{unpaid_entries} {'bowler owes' if unpaid_entries == 1 else 'bowlers owe'} "
+            f"${money_owed['owed']:,.2f}"
+        )
+    if money_owed["credit_count"]:
+        warnings.append(
+            f"{money_owed['credit_count']} {'bowler has' if money_owed['credit_count'] == 1 else 'bowlers have'} "
+            f"a credit: refund ${money_owed['credits']:,.2f}"
+        )
     if duplicate_players: blocking_errors.append(f"{duplicate_players} possible duplicate players")
     if bracket_count == 0: blocking_errors.append("Brackets have not been generated")
     if bracket_mismatch: blocking_errors.append("Entries no longer match generated brackets")
     if complete_scores < entry_count: blocking_errors.append(f"{entry_count - complete_scores} incomplete score records")
     if not summaries: blocking_errors.append("Payouts have not been calculated")
     if side_pot_warnings: blocking_errors.append("Unresolved side pots: " + ", ".join(side_pot_warnings))
-    if abs(difference) > 0.009: blocking_errors.append(f"Payout reconciliation difference is ${difference:,.2f}")
+    if abs(unexplained) > 0.009:
+        sign = "-" if unexplained < 0 else ""
+        blocking_errors.append(f"Collections and payouts don't match by {sign}${abs(unexplained):,.2f}")
     if refund_entries:
         warnings.append(f"{refund_entries} bracket {'entry' if refund_entries == 1 else 'entries'} could not be placed: refund ${refunds_owed:,.2f} to bowlers")
     if not tournament.is_public: warnings.append("Public results are not enabled")
@@ -140,7 +161,10 @@ def build_final_reconciliation(db: Session, tournament_id: int) -> dict:
         "side_pots": {"total_pool": side_pot_payouts, "unresolved": side_pot_warnings},
         "payouts": {"calculated": bool(summaries), "collected": collected, "bracket_payouts": bracket_payouts, "side_pot_payouts": side_pot_payouts, "expected_payout": expected_payout, "house_retained": house_retained,
                     "bracket_house": money_float(bracket_house_decimal), "side_pot_house": money_float(side_pot_house_decimal),
-                    "refunds_owed": refunds_owed, "refund_entries": refund_entries, "difference": difference},
+                    "refunds_owed": refunds_owed, "refund_entries": refund_entries, "difference": difference,
+                    "owed_by_bowlers": money_owed["owed"], "owing_bowlers": money_owed["owing_count"],
+                    "credits_to_refund": money_owed["credits"], "credit_bowlers": money_owed["credit_count"],
+                    "unexplained_difference": unexplained},
         "public_results_ready": bool(tournament.is_public and complete_scores >= entry_count and entry_count > 0),
         "warnings": warnings,
         "blocking_errors": blocking_errors,
